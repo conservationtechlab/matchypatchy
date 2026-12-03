@@ -44,9 +44,13 @@ class FakeModel:
 class FakeDB:
     def __init__(self):
         self.edit_row_calls = []
+        self.batch_edits = 0
 
-    def edit_row(self, table, row_id, replace, **kwargs):
-        self.edit_row_calls.append((table, row_id, replace))
+    def batch_edit(self, table, updates, **kwargs):
+        """Recorded as one call per row, so tests can check each roi's edit"""
+        self.batch_edits += 1
+        for row_id, replace in updates.items():
+            self.edit_row_calls.append((table, row_id, replace))
         return True
 
 
@@ -182,6 +186,8 @@ class TestGetViewpointBatching:
         thread.get_viewpoint()
 
         assert [(call[1], call[2]["viewpoint"]) for call in db.edit_row_calls] == [(0, 0), (2, 2), (3, 3), (4, 4)]
+        # one write per batch
+        assert db.batch_edits == 2
 
     def test_skips_when_no_viewpoint_model_selected(self, monkeypatch):
         thread, db = _make_thread(monkeypatch, n_rois=3)
@@ -198,7 +204,7 @@ class TestGetEmbeddings:
         thread.reid_filepath = "/fake/miew.onnx"
         thread.rois["emb"] = 0
         db.add_emb_calls = []
-        db.add_emb = lambda roi_id, emb, model=None: db.add_emb_calls.append(roi_id)
+        db.add_emb = lambda roi_ids, emb, model=None: db.add_emb_calls.extend(roi_ids)
         monkeypatch.setattr(reid_thread.animl, "load_reid", lambda *_a, **_k: None, raising=False)
 
         thread.get_embeddings()
@@ -237,7 +243,7 @@ def test_viewpoint_and_embeddings_with_real_animl(tmp_path, monkeypatch):
                                      bbox_y=0.1, bbox_w=0.5, bbox_h=0.5, emb=0)
     thread.reid_filepath = "/fake/miew.onnx"
     db.add_emb_calls = []
-    db.add_emb = lambda roi_id, emb, model=None: db.add_emb_calls.append((roi_id, list(emb)))
+    db.add_emb = lambda roi_ids, embs, model=None: db.add_emb_calls.extend(zip(roi_ids, map(list, embs)))
 
     thread.get_viewpoint()
     thread.get_embeddings()

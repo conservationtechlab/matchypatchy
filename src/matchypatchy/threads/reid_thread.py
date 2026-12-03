@@ -101,10 +101,11 @@ class ReIDThread(QThread):
                         for filepath in boxed.iloc[step.failed]['filepath']:
                             self._file_failed(filepath)
                         # step.rows: the boxed row of each prediction, unreadable files left out
+                        # TODO process by sequence
+                        # the whole batch in one commit
                         if step.predictions is not None:
-                            for row, value in zip(step.rows, argmax(step.predictions, axis=1)):
-                                # TODO process by sequence
-                                self.mpDB.edit_row("roi", boxed.at[row, 'roi_id'], {"viewpoint": int(value)})
+                            self.mpDB.batch_edit("roi", {boxed.at[row, 'roi_id']: {"viewpoint": int(value)}
+                                                         for row, value in zip(step.rows, argmax(step.predictions, axis=1))})
                         self.progress_update.emit(round(100 * (skipped + step.progress.items_done) / n_rois))
                 except animl.Cancelled:
                     return
@@ -142,10 +143,10 @@ class ReIDThread(QThread):
                         for filepath in boxed.iloc[step.failed]['filepath']:
                             self._file_failed(filepath)
                         # step.rows: the boxed row of each embedding, unreadable files left out
+                        # the whole batch in one add and commit; also records the rois in roi_embedding under this model
                         if step.embeddings is not None:
-                            for row, emb in zip(step.rows, step.embeddings):
-                                # also records the roi in roi_embedding under this model
-                                self.mpDB.add_emb(boxed.at[row, 'roi_id'], emb, model=self.reid_key)
+                            self.mpDB.add_emb([boxed.at[row, 'roi_id'] for row in step.rows], step.embeddings,
+                                              model=self.reid_key)
                         self.progress_update.emit(round(100 * (skipped + step.progress.items_done) / n_rois))
                 except animl.Cancelled:
                     return
