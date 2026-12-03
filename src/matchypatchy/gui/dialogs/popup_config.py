@@ -457,14 +457,13 @@ class ConfigPopup(UsesProject, QDialog):
             pass
 
     def update_detector_batch_size(self):
-        """Update the detector and re-id batch size settings, connected to both fields"""
+        """Update the detector batch size settings"""
         try:
             batch_size = int(self.batch_size.text())
             if batch_size > 0:
                 self.cfg.DETECTOR_BATCH_SIZE = batch_size
         except ValueError:
             pass
-
 
     def update_reid_batch_size(self):
         """Update the re-id batch size setting"""
@@ -474,7 +473,6 @@ class ConfigPopup(UsesProject, QDialog):
                 self.cfg.REID_BATCH_SIZE = batch_size
         except ValueError:
             pass
-
 
     def change_device(self):
         """Change hardware device for running models between CPU and CUDA-enabled GPU"""

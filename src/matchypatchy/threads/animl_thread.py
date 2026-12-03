@@ -204,6 +204,7 @@ class AnimlThread(QThread):
                                                    bbox_x, bbox_y, bbox_w, bbox_h)
                 self.mpDB.add_thumbnail("roi", roi_id, roi_thumbnail, commit=False)
 
+            # increment progress and emit signal; the whole batch in one commit
             self._mark_done(image_batch, 'id')
             self.progress_count += len(image_batch)
             self.progress_update.emit(round(100 * (self.progress_count / self.to_process)))
@@ -239,6 +240,7 @@ class AnimlThread(QThread):
         if self.detector is None:
             videos = ((media_id, video, None) for media_id, video in self.videos.groupby('id'))
         else:
+            # create a generator for videos
             videos = self._finished_videos()
         for media_id, video, results in videos:
             if not self.isInterruptionRequested():
@@ -307,6 +309,7 @@ class AnimlThread(QThread):
         """
         read = manifest[~manifest['filepath'].isin(self.failed)]
         self.mpDB.mark_detection_done(read[media_column].unique(), commit=False)
+        # commit batch to db
         self.mpDB.db.commit()
 
     def _detect_batches(self, manifest, **kwargs):
@@ -347,11 +350,15 @@ class AnimlThread(QThread):
         Used by detect_videos. Frames of different videos share batches, so a batch can
         end partway through a video: its results are kept until the rest of it is done.
         """
+        # frames left to detect and detections held so far, per video
         remaining = self.videos['filepath'].value_counts().to_dict()
         found = {}
+        # calculate clarity for each frame, so the best frames can be selected later
         for frames, results in self._detect_batches(self.videos, calculate_clarity=True):
+            # hold this batch's detections until their video is complete
             for result in results or []:
                 found.setdefault(result['filepath'], []).append(result)
+            # count off this batch's frames; yield each video whose last frame is done
             for filepath, n in frames['filepath'].value_counts().items():
                 remaining[filepath] -= n
                 if remaining[filepath] == 0:

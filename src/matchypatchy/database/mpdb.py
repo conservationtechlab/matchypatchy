@@ -1140,6 +1140,7 @@ class MatchyPatchyDB():
         """
         ids = [int(i) for i in np.atleast_1d(emb_id)]
         collection = self.collection if model is None else emb_collection(self.chroma, self.key, model)
+        # convert 1d (n,) array to (1, n) 2d array, chroma expects a 2d array for every add
         collection.add(embeddings=list(np.atleast_2d(embedding)), ids=[str(i) for i in ids])
         # only for a roi that exists, an embedding without one is pruned on the next open
         key = self.emb_model if model is None else emb_model_key(model)
