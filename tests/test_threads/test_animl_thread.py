@@ -49,13 +49,39 @@ class SignalSpy:
         self.calls.append(args)
 
 
-def _detect_reads(unreadable=()):
-    """Stand-in for animl.detect: one result per readable file, plus the list of unreadable ones"""
-    def _detect(_detector, manifest, *_args, **_kwargs):
-        files = manifest["filepath"].unique()
-        return ([{"filepath": f, "frame": 0, "detections": []} for f in files if f not in unreadable],
-                [f for f in files if f in unreadable])
-    return _detect
+class _Batches:
+    """Stand-in for animl.iter_manifest_batches: keeps the manifest and batch size for _detect_reads"""
+    def __init__(self, manifest, *_args, batch_size=1, **_kwargs):
+        self.manifest = manifest.reset_index(drop=True)
+        self.batch_size = batch_size
+
+
+def _detect_reads(unreadable=(), calls=None):
+    """
+    Stand-in for animl.detect_batches over a _Batches: per batch of consecutive rows, one
+    result per readable row and the unreadable rows' positions as failed. Raises Cancelled
+    before a batch when should_cancel says so. calls, if given, gets (batch size, rows) per batch.
+    """
+    def _detect_batches(_detector, batches, should_cancel=None, **_kwargs):
+        manifest, size = batches.manifest, batches.batch_size
+        for index, start in enumerate(range(0, len(manifest), size)):
+            if should_cancel is not None and should_cancel():
+                raise animl_thread.animl.Cancelled(None, index)
+            rows = manifest.iloc[start:start + size]
+            if calls is not None:
+                calls.append((size, len(rows)))
+            yield SimpleNamespace(
+                index=index,
+                results=[{"filepath": f, "frame": 0, "detections": []}
+                         for f in rows["filepath"] if f not in unreadable],
+                failed=[start + i for i, f in enumerate(rows["filepath"]) if f in unreadable])
+    return _detect_batches
+
+
+def _use_detect_reads(monkeypatch, unreadable=(), calls=None):
+    """Patch animl's batch loader and detect_batches with the stand-ins above"""
+    monkeypatch.setattr(animl_thread.animl, "iter_manifest_batches", _Batches)
+    monkeypatch.setattr(animl_thread.animl, "detect_batches", _detect_reads(unreadable, calls))
 
 
 def _empty_roi_media():
@@ -273,7 +299,7 @@ class TestAnimlThread:
         thread.progress_update = SignalSpy()
         thread.isInterruptionRequested = lambda: False
 
-        monkeypatch.setattr(animl_thread.animl, "detect", _detect_reads())
+        _use_detect_reads(monkeypatch)
         monkeypatch.setattr(animl_thread.animl, "parse_detections", lambda detections, **_kwargs: detections)
         
         # Track which batch is being processed
@@ -359,7 +385,7 @@ class TestAnimlThread:
         thread.progress_update = SignalSpy()
         thread.isInterruptionRequested = lambda: False
 
-        monkeypatch.setattr(animl_thread.animl, "detect", _detect_reads())
+        _use_detect_reads(monkeypatch)
         monkeypatch.setattr(animl_thread.animl, "parse_detections", lambda detections, **_kwargs: detections)
         monkeypatch.setattr(
             animl_thread.animl,
@@ -384,7 +410,7 @@ class TestAnimlThread:
         monkeypatch.setattr(animl_thread, "get_path", lambda *_a, **_k: Path("/fake.pt"))
         monkeypatch.setattr(animl_thread.animl, "load_detector", lambda *_a, **_k: "det")
         monkeypatch.setattr(animl_thread, "save_roi_thumbnail", lambda *_a, **_k: "thumb.jpg")
-        monkeypatch.setattr(animl_thread.animl, "detect", _detect_reads(unreadable))
+        _use_detect_reads(monkeypatch, unreadable)
 
         def _parse_detections(detections, manifest=None, **_kwargs):
             if len(detections) == 0:
@@ -415,9 +441,9 @@ class TestAnimlThread:
         assert thread.failed == {"/base/bad.jpg"}
         assert thread.progress_update.calls[-1] == (100,)
 
-    @pytest.mark.skipif(not hasattr(animl_thread.animl, "__version__"), reason="needs the real animl package")
-    def test_detect_handles_real_animl_output(self, tmp_path, monkeypatch):
-        """animl.detect returns (results, failed files); the stand-in above can't catch a change to that"""
+    @pytest.mark.skipif(not hasattr(animl_thread.animl, "detect_batches"), reason="needs the real animl package")
+    def test_detect_batches_handles_real_animl_output(self, tmp_path, monkeypatch):
+        """Runs _detect_batches on animl's real loader and detect_batches; the stand-ins can't catch API changes"""
         from PIL import Image
 
         class FakeSession:
@@ -433,14 +459,43 @@ class TestAnimlThread:
         Image.new("RGB", (64, 48)).save(good)
         missing = str(tmp_path / "missing.jpg")
         monkeypatch.setattr(animl_thread, "get_path", lambda *_a, **_k: None)
-        thread = animl_thread.AnimlThread(FakeDB(), _cfg(tmp_path), DETECTOR_KEY="md")
+        thread = animl_thread.AnimlThread(FakeDB(), _cfg(tmp_path, batch_size=2), DETECTOR_KEY="md")
         thread.detector = FakeSession()
+        thread.resize = 64
 
-        results = thread._detect(pd.DataFrame({"filepath": [str(good), missing], "frame": [0, 0]}),
-                                 batch_size=1, num_workers=0)
+        batches = list(thread._detect_batches(pd.DataFrame({"filepath": [str(good), missing, str(good)],
+                                                            "frame": [0, 0, 0]})))
 
-        assert [r["filepath"] for r in results] == [str(good)]
+        assert [list(rows["filepath"]) for rows, _ in batches] == [[str(good), missing], [str(good)]]
+        assert [[r["filepath"] for r in results] for _, results in batches] == [[str(good)], [str(good)]]
         assert thread.failed == {missing}
+
+    def test_cancel_stops_detection_between_batches(self, tmp_path, monkeypatch):
+        thread, db = self._thread_with_detector(tmp_path, monkeypatch, unreadable=(), batch_size=2)
+        calls = self._record_detect_calls(monkeypatch)
+        thread.images = pd.DataFrame([{"id": i, "filepath": f"/base/{i}.jpg", "ext": ".jpg"} for i in range(6)])
+        thread.to_process = 6
+        # Cancel pressed while the first batch's rois are written
+        thread.isInterruptionRequested = lambda: bool(db.add_roi_calls)
+
+        thread.detect_images()
+
+        assert calls == [(2, 2)]
+        assert [call[0][0] for call in db.add_roi_calls] == [0, 1]
+
+    def test_frames_of_several_videos_share_batches(self, tmp_path, monkeypatch):
+        """Batch size 4, 3 frames each: the second batch ends one video and starts the next;
+        each video gets its rois once all its frames are done"""
+        thread, db = self._thread_with_detector(tmp_path, monkeypatch, unreadable=(), batch_size=4)
+        calls = self._record_detect_calls(monkeypatch)
+        thread.videos = pd.DataFrame([{"id": v, "filepath": f"/base/{v}.mp4", "ext": ".mp4", "frame": f}
+                                      for v in (1, 2, 3) for f in range(3)])
+        thread.to_process = 3
+
+        thread.detect_videos()
+
+        assert calls == [(4, 4), (4, 4), (4, 1)]
+        assert [call[0][0] for call in db.add_roi_calls] == [1, 2, 3]
 
     def test_unreadable_video_is_skipped(self, tmp_path, monkeypatch):
         thread, db = self._thread_with_detector(tmp_path, monkeypatch, unreadable={"/base/bad.mp4"})
@@ -454,15 +509,9 @@ class TestAnimlThread:
         assert thread.failed == {"/base/bad.mp4"}
 
     def _record_detect_calls(self, monkeypatch):
-        """Wrap the detect stand-in to record each call's batch_size and number of files"""
+        """Record (batch size, rows) for each batch the detector runs on"""
         calls = []
-        detect = animl_thread.animl.detect
-
-        def _detect(detector, manifest, *args, **kwargs):
-            calls.append((kwargs.get("batch_size"), len(manifest)))
-            return detect(detector, manifest, *args, **kwargs)
-
-        monkeypatch.setattr(animl_thread.animl, "detect", _detect)
+        _use_detect_reads(monkeypatch, calls=calls)
         return calls
 
     def test_video_frames_use_the_configured_batch_size(self, tmp_path, monkeypatch):
@@ -495,7 +544,7 @@ class TestAnimlThread:
         def _detect(detector, *_args, **_kwargs):
             raise AssertionError("detect called without a detector")
 
-        monkeypatch.setattr(animl_thread.animl, "detect", _detect)
+        monkeypatch.setattr(animl_thread.animl, "detect_batches", _detect)
         thread = animl_thread.AnimlThread(db, _cfg(tmp_path), DETECTOR_KEY=None)
         thread.videos = pd.DataFrame([{"id": 5, "filepath": "/base/v.mp4", "ext": ".mp4", "frame": f}
                                       for f in (3, 7)])
@@ -518,7 +567,7 @@ class TestAnimlThread:
         def _detect(detector, *_args, **_kwargs):
             raise AssertionError("detect called without a detector")
 
-        monkeypatch.setattr(animl_thread.animl, "detect", _detect)
+        monkeypatch.setattr(animl_thread.animl, "detect_batches", _detect)
         monkeypatch.setattr(animl_thread.animl, "get_images", lambda media: media)
         monkeypatch.setattr(animl_thread.animl, "get_videos", lambda media: media)
         monkeypatch.setattr(animl_thread.animl, "extract_frames", lambda videos, **_k: videos)
