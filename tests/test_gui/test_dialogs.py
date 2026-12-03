@@ -1040,6 +1040,7 @@ class TestConfigRefresh:
         popup.cfg.SMART_FRAMES = False
         popup.cfg.VIDEO_FPS = 5
         popup.cfg.N_FRAMES = 7
+        popup.cfg.DETECTOR_BATCH_SIZE = 4
         popup.cfg.DEVICE = "CUDAExecutionProvider"
         with patch("matchypatchy.gui.dialogs.popup_config.get_path", return_value=None) as get_path:
             ConfigPopup.refresh(popup)
@@ -1048,6 +1049,7 @@ class TestConfigRefresh:
         popup.smart_frames.setCurrentIndex.assert_called_once_with(1)
         popup.video_fps.setText.assert_called_once_with("5")
         popup.n_frames.setText.assert_called_once_with("7")
+        popup.batch_size.setText.assert_called_once_with("4")
         popup.device.setCurrentText.assert_called_once_with("CUDA-enabled GPU")
         # filling the fields doesn't re-save the config through their handlers
         popup.video_fps.blockSignals.assert_any_call(True)

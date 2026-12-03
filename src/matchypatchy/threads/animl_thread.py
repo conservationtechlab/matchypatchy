@@ -12,7 +12,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from matchypatchy.database.thumbnails import save_roi_thumbnail
 from matchypatchy.database.media import get_sha256, native_relative_path
-from matchypatchy.threads.model_download_thread import get_path, get_model_params
+from matchypatchy.models import get_path, get_model_params
 
 
 logger = logging.getLogger(__name__)
@@ -109,7 +109,7 @@ class AnimlThread(QThread):
         self.n_frames = cfg.N_FRAMES
         self.thumbnail_dir = cfg.THUMBNAIL_DIR
         self.device = cfg.DEVICE
-        self.batch_size = 1  # Set a default batch size for processing images
+        self.batch_size = cfg.DETECTOR_BATCH_SIZE  # images or video frames per detector run
         self.confidence_threshold = 0.1
         self.DETECTOR_KEY = DETECTOR_KEY
         self.md_filepath = get_path(self.ml_dir, DETECTOR_KEY)
@@ -265,8 +265,6 @@ class AnimlThread(QThread):
                 if self.detector is None:
                     top_frames = video.iloc[[0]].assign(bbox_x=0, bbox_y=0, bbox_w=1, bbox_h=1)
                 else:
-                    # one frame at a time: MegaDetector v1000 only returns detections
-                    # for the first image of a batch
                     results = self._detect(video, batch_size=self.batch_size, calculate_clarity=True)
                     if results is None:
                         self.progress_count += 1
@@ -324,16 +322,15 @@ class AnimlThread(QThread):
 
     def _detect(self, manifest, **kwargs):
         """Run the detector on the manifest's files, None if none of them could be read"""
-        results = animl.detect(self.detector,
-                               manifest,
-                               self.resize,
-                               self.resize,
-                               confidence_threshold=self.confidence_threshold,
-                               quiet=True,
-                               **kwargs)
-        # animl.detect silently leaves out files it can't load
-        read = {result['filepath'] for result in results}
-        for filepath in set(manifest['filepath']) - read:
+        # animl.detect returns the results and the files it couldn't load
+        results, failed = animl.detect(self.detector,
+                                       manifest,
+                                       self.resize,
+                                       self.resize,
+                                       confidence_threshold=self.confidence_threshold,
+                                       quiet=True,
+                                       **kwargs)
+        for filepath in set(failed):
             logger.warning("Could not read %s, skipping it", filepath)
             self.failed.add(filepath)
         return results if results else None
