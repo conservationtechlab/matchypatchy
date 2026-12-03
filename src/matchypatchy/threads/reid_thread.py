@@ -83,39 +83,33 @@ class ReIDThread(QThread):
         filtered_rois = self.rois[self.rois['viewpoint'].isna()]
         n_rois = len(filtered_rois)
         if n_rois > 0:
-            filtered_rois.reset_index(drop=True, inplace=True)
-
-            model, classes = animl.load_classifier(self.viewpoint_filepath, device=self.device)
-
-            for i in range(n_rois):
-                if self.isInterruptionRequested():
-                    break
-                # every roi moves the bar, also ones skipped below (no box, unreadable file)
-                self.progress_update.emit(round(100 * i / n_rois))
-                # no box to crop yet
-                if filtered_rois.at[i, 'bbox_x'] == -1:
-                    continue
-                # one ROI per generator: it silently drops files it can't load,
-                # so results can't be paired with ROIs by position in a longer manifest
-                dataloader = animl.ManifestGenerator(filtered_rois.iloc[[i]],
-                                                     resize_width=self.viewpoint_params[0],
-                                                     resize_height=self.viewpoint_params[0],
-                                                     normalize=self.viewpoint_params[1],
-                                                     crop=True,
-                                                     batch_size=1,
-                                                     num_workers=0)
-                batch = next(iter(dataloader), None)
-                if batch is None:
-                    self._file_failed(filtered_rois.at[i, 'filepath'])
-                    continue
-                output = model.run(None, {model.get_inputs()[0].name: batch[0]})[0]
-                value = argmax(animl.softmax(output), axis=1)[0]
-
-                # TODO process by sequence
-                # sequence = self.media[self.media['sequence_id'] == self.rois.loc[roi_id, "sequence_id"]]
-                roi_id = filtered_rois.at[i, 'roi_id']
-                self.mpDB.edit_row("roi", roi_id, {"viewpoint": int(value)})
-            if not self.isInterruptionRequested():
+            # no box to crop yet; these still count toward the progress bar
+            boxed = filtered_rois[filtered_rois['bbox_x'] != -1].reset_index(drop=True)
+            skipped = n_rois - len(boxed)
+            if len(boxed) > 0:
+                model, classes = animl.load_classifier(self.viewpoint_filepath, device=self.device)
+                batches = animl.iter_manifest_batches(boxed,
+                                                      resize_width=self.viewpoint_params[0],
+                                                      resize_height=self.viewpoint_params[0],
+                                                      normalize=self.viewpoint_params[1],
+                                                      crop=True,
+                                                      letterbox=False,
+                                                      batch_size=self.batch_size)
+                try:
+                    # Cancel is checked before each batch, animl then raises Cancelled
+                    for step in animl.classify_batches(model, batches, should_cancel=self.isInterruptionRequested):
+                        for filepath in boxed.iloc[step.failed]['filepath']:
+                            self._file_failed(filepath)
+                        # step.rows: the boxed row of each prediction, unreadable files left out
+                        if step.predictions is not None:
+                            for row, value in zip(step.rows, argmax(step.predictions, axis=1)):
+                                # TODO process by sequence
+                                self.mpDB.edit_row("roi", boxed.at[row, 'roi_id'], {"viewpoint": int(value)})
+                        self.progress_update.emit(round(100 * (skipped + step.progress.items_done) / n_rois))
+                except animl.Cancelled:
+                    return
+            # the last batch already reported 100
+            else:
                 self.progress_update.emit(100)
 
     def get_embeddings(self):
@@ -127,30 +121,36 @@ class ReIDThread(QThread):
 
         # rois without an embedding from the active model (mpDB.set_emb_model), see emb_sql
         filtered_rois = self.rois[self.rois['emb'] == 0]
-        if len(filtered_rois) > 0:
-            filtered_rois.reset_index(drop=True, inplace=True)
-            model = animl.load_reid(self.reid_filepath, device=self.device)
-
-            for i in range(len(filtered_rois)):
-                if not self.isInterruptionRequested():
-                    # every roi moves the bar, also ones skipped below (no box, unreadable file)
-                    self.progress_update.emit(round(100 * i / len(filtered_rois)))
-                    row = filtered_rois.iloc[i].to_frame().T
-                    if row.at[i, 'bbox_x'] == -1:
-                        continue
-                    roi_id = row.at[i, 'roi_id']
-                    try:
-                        emb = animl.extract_reid_embeddings(model, row, 
-                                                            resize=self.reid_params[0],
-                                                            normalize=self.reid_params[1])[0]
-                    except ValueError:
-                        # nothing to stack: the file couldn't be loaded
-                        self._file_failed(row.at[i, 'filepath'])
-                        continue
-
-                    # also records the roi in roi_embedding under this model
-                    self.mpDB.add_emb(roi_id, emb, model=self.reid_key)
-            if not self.isInterruptionRequested():
+        n_rois = len(filtered_rois)
+        if n_rois > 0:
+            # no box to crop yet; these still count toward the progress bar
+            boxed = filtered_rois[filtered_rois['bbox_x'] != -1].reset_index(drop=True)
+            skipped = n_rois - len(boxed)
+            if len(boxed) > 0:
+                model = animl.load_reid(self.reid_filepath, device=self.device)
+                # as extract_reid_embeddings loads them
+                batches = animl.iter_manifest_batches(boxed,
+                                                      resize_width=self.reid_params[0],
+                                                      resize_height=self.reid_params[0],
+                                                      normalize=self.reid_params[1],
+                                                      crop=True,
+                                                      letterbox=False,
+                                                      batch_size=self.batch_size)
+                try:
+                    # Cancel is checked before each batch, animl then raises Cancelled
+                    for step in animl.embed_batches(model, batches, should_cancel=self.isInterruptionRequested):
+                        for filepath in boxed.iloc[step.failed]['filepath']:
+                            self._file_failed(filepath)
+                        # step.rows: the boxed row of each embedding, unreadable files left out
+                        if step.embeddings is not None:
+                            for row, emb in zip(step.rows, step.embeddings):
+                                # also records the roi in roi_embedding under this model
+                                self.mpDB.add_emb(boxed.at[row, 'roi_id'], emb, model=self.reid_key)
+                        self.progress_update.emit(round(100 * (skipped + step.progress.items_done) / n_rois))
+                except animl.Cancelled:
+                    return
+            # the last batch already reported 100
+            else:
                 self.progress_update.emit(100)
 
     def _file_failed(self, filepath):
