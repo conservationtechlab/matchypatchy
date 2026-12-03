@@ -4,6 +4,7 @@ import types
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -15,7 +16,7 @@ if "animl" not in sys.modules:
     animl_stub.get_images = lambda *args, **kwargs: pd.DataFrame()
     animl_stub.get_videos = lambda *args, **kwargs: pd.DataFrame()
     animl_stub.extract_frames = lambda videos, **kwargs: videos
-    animl_stub.detect = lambda *args, **kwargs: pd.DataFrame()
+    animl_stub.detect = lambda *args, **kwargs: ([], [])
     animl_stub.parse_detections = lambda detections, **kwargs: detections
     animl_stub.get_animals = lambda detections: detections
     sys.modules["animl"] = animl_stub
@@ -45,10 +46,11 @@ class SignalSpy:
 
 
 def _detect_reads(unreadable=()):
-    """Stand-in for animl.detect: one result per readable file, unreadable ones left out"""
+    """Stand-in for animl.detect: one result per readable file, plus the list of unreadable ones"""
     def _detect(_detector, manifest, *_args, **_kwargs):
-        return [{"filepath": f, "frame": 0, "detections": []}
-                for f in manifest["filepath"].unique() if f not in unreadable]
+        files = manifest["filepath"].unique()
+        return ([{"filepath": f, "frame": 0, "detections": []} for f in files if f not in unreadable],
+                [f for f in files if f in unreadable])
     return _detect
 
 
@@ -427,6 +429,33 @@ class TestAnimlThread:
         assert [call[0][0] for call in db.add_roi_calls] == [0, 2]
         assert thread.failed == {"/base/bad.jpg"}
         assert thread.progress_update.calls[-1] == (100,)
+
+    @pytest.mark.skipif(not hasattr(animl_thread.animl, "__version__"), reason="needs the real animl package")
+    def test_detect_handles_real_animl_output(self, tmp_path, monkeypatch):
+        """animl.detect returns (results, failed files); the stand-in above can't catch a change to that"""
+        from PIL import Image
+
+        class FakeSession:
+            model_type = "megadetector"
+
+            def get_inputs(self):
+                return [SimpleNamespace(name="images")]
+
+            def run(self, _names, feed):
+                return [np.zeros((feed["images"].shape[0], 1, 6), np.float32)]
+
+        good = tmp_path / "ok.jpg"
+        Image.new("RGB", (64, 48)).save(good)
+        missing = str(tmp_path / "missing.jpg")
+        monkeypatch.setattr(animl_thread, "get_path", lambda *_a, **_k: None)
+        thread = animl_thread.AnimlThread(FakeDB(), _cfg(tmp_path), DETECTOR_KEY="md")
+        thread.detector = FakeSession()
+
+        results = thread._detect(pd.DataFrame({"filepath": [str(good), missing], "frame": [0, 0]}),
+                                 batch_size=1, num_workers=0)
+
+        assert [r["filepath"] for r in results] == [str(good)]
+        assert thread.failed == {missing}
 
     def test_unreadable_video_is_skipped(self, tmp_path, monkeypatch):
         thread, db = self._thread_with_detector(tmp_path, monkeypatch, unreadable={"/base/bad.mp4"})

@@ -324,16 +324,15 @@ class AnimlThread(QThread):
 
     def _detect(self, manifest, **kwargs):
         """Run the detector on the manifest's files, None if none of them could be read"""
-        results = animl.detect(self.detector,
-                               manifest,
-                               self.resize,
-                               self.resize,
-                               confidence_threshold=self.confidence_threshold,
-                               quiet=True,
-                               **kwargs)
-        # animl.detect silently leaves out files it can't load
-        read = {result['filepath'] for result in results}
-        for filepath in set(manifest['filepath']) - read:
+        # animl.detect returns the results and the files it couldn't load
+        results, failed = animl.detect(self.detector,
+                                       manifest,
+                                       self.resize,
+                                       self.resize,
+                                       confidence_threshold=self.confidence_threshold,
+                                       quiet=True,
+                                       **kwargs)
+        for filepath in set(failed):
             logger.warning("Could not read %s, skipping it", filepath)
             self.failed.add(filepath)
         return results if results else None
