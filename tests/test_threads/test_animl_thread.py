@@ -19,6 +19,7 @@ if "animl" not in sys.modules:
     animl_stub.detect = lambda *args, **kwargs: ([], [])
     animl_stub.parse_detections = lambda detections, **kwargs: detections
     animl_stub.get_animals = lambda detections: detections
+    animl_stub.Cancelled = type("Cancelled", (Exception,), {})
     sys.modules["animl"] = animl_stub
 
 from matchypatchy.threads import animl_thread
@@ -122,53 +123,33 @@ def _cfg(tmp_path, smart_frames=True, n_frames=2, batch_size=1):
 
 
 class TestBuildManifestThread:
-    def test_builds_each_folder_and_emits_one_manifest(self, monkeypatch, tmp_path):
-        (tmp_path / "sub").mkdir()
+    def test_scans_the_whole_folder_and_emits_the_manifest(self, monkeypatch, tmp_path):
         calls = []
-
-        def _build_file_manifest(directory, exif, data_timezone, recursive):
-            calls.append((Path(directory), exif, data_timezone, recursive))
-            return pd.DataFrame([{"filepath": str(Path(directory, "x.jpg"))}])
-
-        monkeypatch.setattr(animl_thread.animl, "build_file_manifest", _build_file_manifest)
         thread = animl_thread.BuildManifestThread(tmp_path, "UTC")
-        thread.manifest = SignalSpy()
 
-        thread.run()
-
-        assert sorted(calls) == [(tmp_path, True, "UTC", False), (tmp_path / "sub", True, "UTC", False)]
-        assert len(thread.manifest.calls) == 1
-        emitted = thread.manifest.calls[0][0]
-        assert sorted(emitted["filepath"]) == [str(tmp_path / "sub" / "x.jpg"), str(tmp_path / "x.jpg")]
-        assert list(emitted.index) == [0, 1]
-
-    def test_empty_folders_emit_empty_manifest(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(animl_thread.animl, "build_file_manifest", lambda *a, **k: pd.DataFrame())
-        thread = animl_thread.BuildManifestThread(tmp_path, None)
-        thread.manifest = SignalSpy()
-
-        thread.run()
-
-        assert thread.manifest.calls[0][0].empty
-
-    def test_interruption_stops_between_folders_without_emitting(self, monkeypatch, tmp_path):
-        """Cancelling the import popup stops the scan instead of reading every file"""
-        for name in ("a", "b", "c"):
-            (tmp_path / name).mkdir()
-        thread = animl_thread.BuildManifestThread(tmp_path, None)
-        thread.manifest = SignalSpy()
-        calls = []
-
-        def _build_file_manifest(directory, **_kwargs):
-            calls.append(directory)
-            thread.requestInterruption()  # cancelled while the first folder is read
+        def _build_file_manifest(directory, exif, data_timezone, should_cancel):
+            calls.append((directory, exif, data_timezone, should_cancel))
             return pd.DataFrame([{"filepath": "x.jpg"}])
 
         monkeypatch.setattr(animl_thread.animl, "build_file_manifest", _build_file_manifest)
+        thread.manifest = SignalSpy()
 
         thread.run()
 
-        assert len(calls) == 1
+        assert calls == [(tmp_path, True, "UTC", thread.isInterruptionRequested)]
+        assert list(thread.manifest.calls[0][0]["filepath"]) == ["x.jpg"]
+
+    def test_cancel_emits_nothing(self, monkeypatch, tmp_path):
+        """Cancelling the import popup stops animl's scan, which raises Cancelled"""
+        def _build_file_manifest(*_args, **_kwargs):
+            raise animl_thread.animl.Cancelled()
+
+        monkeypatch.setattr(animl_thread.animl, "build_file_manifest", _build_file_manifest)
+        thread = animl_thread.BuildManifestThread(tmp_path, None)
+        thread.manifest = SignalSpy()
+
+        thread.run()
+
         assert thread.manifest.calls == []
 
 
