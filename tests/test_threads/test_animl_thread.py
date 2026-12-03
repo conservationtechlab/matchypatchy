@@ -94,6 +94,10 @@ class FakeDB:
         self.add_thumbnail_calls = []
         self.edit_row_calls = []
         self.marked_done = []
+        self.batch_edits = 0
+        self.commits = 0
+        # the thread commits deferred writes through the connection
+        self.db = SimpleNamespace(commit=self._commit)
         self.media_rows = []
         # what all_media returns for rois without a box on undetected media
         self.roi_media = _empty_roi_media()
@@ -119,7 +123,10 @@ class FakeDB:
         self.add_roi_calls.append((args, kwargs))
         return len(self.add_roi_calls)
 
-    def add_thumbnail(self, *args):
+    def _commit(self):
+        self.commits += 1
+
+    def add_thumbnail(self, *args, **kwargs):
         self.add_thumbnail_calls.append(args)
         return len(self.add_thumbnail_calls)
 
@@ -127,11 +134,18 @@ class FakeDB:
         self.edit_row_calls.append((args, kwargs))
         return True
 
+    def batch_edit(self, table, updates, **kwargs):
+        """Recorded as one edit_row call per row, so tests can check each roi's edit"""
+        self.batch_edits += 1
+        for row_id, replace in updates.items():
+            self.edit_row_calls.append(((table, row_id, replace), {}))
+        return True
+
     def all_media(self, row_cond=None):
         assert row_cond == "roi.bbox_x = -1 AND media.detection_done = 0"
         return list(self.roi_media.itertuples(index=False, name=None)), list(self.roi_media.columns)
 
-    def mark_detection_done(self, media_ids):
+    def mark_detection_done(self, media_ids, commit=True):
         self.marked_done.extend(int(media_id) for media_id in media_ids)
         return True
 
@@ -362,7 +376,7 @@ class TestAnimlThread:
 
         # one full-frame ROI per image, no detector run
         assert db.add_roi_calls == [
-            ((3, 0, 0, 0, 1, 1), {"viewpoint": None, "individual_id": None})
+            ((3, 0, 0, 0, 1, 1), {"viewpoint": None, "individual_id": None, "commit": False})
         ]
         assert db.edit_row_calls == []
 
@@ -536,6 +550,16 @@ class TestAnimlThread:
         assert calls == [(2, 2), (2, 2), (2, 1)]
         assert [call[0][0] for call in db.add_roi_calls] == [0, 1, 2, 3, 4]
 
+    def test_writes_are_committed_once_per_batch(self, tmp_path, monkeypatch):
+        thread, db = self._thread_with_detector(tmp_path, monkeypatch, unreadable=(), batch_size=2)
+        thread.images = pd.DataFrame([{"id": i, "filepath": f"/base/{i}.jpg", "ext": ".jpg"} for i in range(5)])
+        thread.to_process = 5
+
+        thread.detect_images()
+
+        assert all(call[1]["commit"] is False for call in db.add_roi_calls)
+        assert db.commits == 3
+
     def test_detect_videos_uses_full_first_frame_when_detector_none(self, tmp_path, monkeypatch):
         db = FakeDB()
         monkeypatch.setattr(animl_thread, "get_path", lambda *_a, **_k: None)
@@ -555,7 +579,7 @@ class TestAnimlThread:
         thread.detect_videos()
 
         assert db.add_roi_calls == [
-            ((5, 3, 0, 0, 1, 1), {"viewpoint": None, "individual_id": None})
+            ((5, 3, 0, 0, 1, 1), {"viewpoint": None, "individual_id": None, "commit": False})
         ]
 
     def test_rois_without_box_are_left_when_detector_none(self, tmp_path, monkeypatch):

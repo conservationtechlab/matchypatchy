@@ -194,14 +194,15 @@ class AnimlThread(QThread):
                                            frame,
                                            bbox_x, bbox_y, bbox_w, bbox_h,
                                            viewpoint=None,
-                                           individual_id=None)
+                                           individual_id=None,
+                                           commit=False)
                 # save thumbnails
                 roi_thumbnail = save_roi_thumbnail(self.thumbnail_dir,
                                                    roi['filepath'],
                                                    roi['ext'],
                                                    frame,
                                                    bbox_x, bbox_y, bbox_w, bbox_h)
-                self.mpDB.add_thumbnail("roi", roi_id, roi_thumbnail)
+                self.mpDB.add_thumbnail("roi", roi_id, roi_thumbnail, commit=False)
 
             self._mark_done(image_batch, 'id')
             self.progress_count += len(image_batch)
@@ -222,19 +223,10 @@ class AnimlThread(QThread):
             # each ROI takes its most confident detection (writing them all left the last one)
             detections = detections.sort_values('conf', ascending=False).drop_duplicates('id')
 
-            for _, roi in detections.iterrows():
-                frame = roi['frame'] if 'frame' in roi.index else 0
-
-                bbox_x = roi['bbox_x']
-                bbox_y = roi['bbox_y']
-                bbox_w = roi['bbox_w']
-                bbox_h = roi['bbox_h']
-
-                # embedded later by Process
-                self.mpDB.edit_row('roi',
-                                    roi['id'],
-                                    {"bbox_x": bbox_x, "bbox_y": bbox_y,
-                                     "bbox_w": bbox_w, "bbox_h": bbox_h})
+            # embedded later by Process; the whole batch in one commit
+            self.mpDB.batch_edit('roi', {roi['id']: {"bbox_x": roi['bbox_x'], "bbox_y": roi['bbox_y'],
+                                                     "bbox_w": roi['bbox_w'], "bbox_h": roi['bbox_h']}
+                                         for _, roi in detections.iterrows()})
 
             self._mark_done(roi_batch, 'media_id')
             self.progress_count += len(roi_batch)
@@ -276,12 +268,13 @@ class AnimlThread(QThread):
                     roi_id = self.mpDB.add_roi(media_id, int(frame),
                                                bbox_x, bbox_y, bbox_w, bbox_h,
                                                viewpoint=None,
-                                               individual_id=None)
+                                               individual_id=None,
+                                               commit=False)
                     # save thumbnails
                     roi_thumbnail = save_roi_thumbnail(self.thumbnail_dir,
                                                        roi['filepath'], roi['ext'], frame,
                                                        bbox_x, bbox_y, bbox_w, bbox_h)
-                    self.mpDB.add_thumbnail("roi", roi_id, roi_thumbnail)
+                    self.mpDB.add_thumbnail("roi", roi_id, roi_thumbnail, commit=False)
                 self._mark_done(video.iloc[[0]], 'id')
             self.progress_count += 1
             self.progress_update.emit(round(100 * (self.progress_count / self.to_process)))
@@ -305,9 +298,16 @@ class AnimlThread(QThread):
         self.rois = self.rois.drop(columns=['bbox_x', 'bbox_y', 'bbox_w', 'bbox_h'])
 
     def _mark_done(self, manifest, media_column):
-        """Mark the manifest's media as through detection, except files that couldn't be read"""
+        """
+        Mark the manifest's media as through detection, except files that couldn't be read
+
+        Called once per batch (per video for videos) after its rois and thumbnails are
+        added with commit=False: this commit saves them all, one commit per batch
+        instead of two per roi. Commits even with nothing to mark, so no write is left pending.
+        """
         read = manifest[~manifest['filepath'].isin(self.failed)]
-        self.mpDB.mark_detection_done(read[media_column].unique())
+        self.mpDB.mark_detection_done(read[media_column].unique(), commit=False)
+        self.mpDB.db.commit()
 
     def _detect_batches(self, manifest, **kwargs):
         """
