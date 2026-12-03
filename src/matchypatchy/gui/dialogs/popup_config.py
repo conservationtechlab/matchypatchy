@@ -154,26 +154,31 @@ class ConfigPopup(UsesProject, QDialog):
 
         # DETECTOR BATCH SIZE
         batch_layout = QHBoxLayout()
-        batch_label = QLabel("Detector Batch Size:")
-        batch_label.setToolTip("Number of images or video frames the detector processes at once. "
-                               "Larger batches can be faster on a GPU but use more memory.")
-        batch_label.setFixedWidth(self.label_width)
-        batch_layout.addWidget(batch_label)
+        detector_batch_label = QLabel("Detector Batch Size:")
+        detector_batch_label.setToolTip("Number of images or video frames the detector processes at once. "
+                                       "Larger batches can be faster on a GPU but use more memory.")
+        detector_batch_label.setFixedWidth(self.label_width)
+        batch_layout.addWidget(detector_batch_label)
         self.batch_size = QLineEdit()
         self.batch_size.setFixedWidth(self.edit_width)
         self.batch_size.setText(str(self.cfg.DETECTOR_BATCH_SIZE))
-        self.batch_size.textChanged.connect(self.update_batch_size)
+        self.batch_size.textChanged.connect(self.update_detector_batch_size)
         batch_layout.addWidget(self.batch_size, alignment=Qt.AlignmentFlag.AlignLeft)
-        batch_layout.addStretch()
-        layout.addLayout(batch_layout)
 
-        # REID BATCH SIZE: kept in sync with the config but not in the layout until the
-        # re-id models can run batches > 1; add it next to the detector's to show it
+        # REID BATCH SIZE: NOT YET EDITABLE, SET TO 1 FOR NOW
+        reid_batch_label = QLabel("REID Batch Size:")
+        reid_batch_label.setFixedWidth(self.label_width)
+        #batch_layout.addWidget(reid_batch_label)
+
         self.reid_batch_size = QLineEdit()
         self.reid_batch_size.setFixedWidth(self.edit_width)
         self.reid_batch_size.setToolTip("Number of ROIs the viewpoint and re-ID models process at once.")
         self.reid_batch_size.setText(str(self.cfg.REID_BATCH_SIZE))
-        self.reid_batch_size.textChanged.connect(self.update_batch_size)
+        self.reid_batch_size.textChanged.connect(self.update_reid_batch_size)
+        #batch_layout.addWidget(self.reid_batch_size, alignment=Qt.AlignmentFlag.AlignLeft)
+        batch_layout.addStretch()
+        layout.addLayout(batch_layout)
+
 
         # NUM MATCHES
         nummatches_layout = QHBoxLayout()
@@ -451,16 +456,25 @@ class ConfigPopup(UsesProject, QDialog):
         except ValueError:
             pass
 
-    def update_batch_size(self):
+    def update_detector_batch_size(self):
         """Update the detector and re-id batch size settings, connected to both fields"""
-        for field, setting in ((self.batch_size, "DETECTOR_BATCH_SIZE"),
-                               (self.reid_batch_size, "REID_BATCH_SIZE")):
-            try:
-                batch_size = int(field.text())
-                if batch_size > 0:
-                    setattr(self.cfg, setting, batch_size)
-            except ValueError:
-                pass
+        try:
+            batch_size = int(self.batch_size.text())
+            if batch_size > 0:
+                self.cfg.DETECTOR_BATCH_SIZE = batch_size
+        except ValueError:
+            pass
+
+
+    def update_reid_batch_size(self):
+        """Update the re-id batch size setting"""
+        try:
+            batch_size = int(self.reid_batch_size.text())
+            if batch_size > 0:
+                self.cfg.REID_BATCH_SIZE = batch_size
+        except ValueError:
+            pass
+
 
     def change_device(self):
         """Change hardware device for running models between CPU and CUDA-enabled GPU"""
