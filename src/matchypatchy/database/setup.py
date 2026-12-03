@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 # Increment when the SQLite schema changes and add a matching entry to MIGRATIONS.
 # Databases created before schema versioning have no schema_version column and are treated as version 1.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # Tables rebuilt by a migration, {name} lets the migration create them under a temporary name.
 # A relative path is only unique within its base directory: D:/2023/Site01/IMG_0001.JPG and
@@ -76,6 +76,10 @@ ROI_EMBEDDING_TABLE = '''CREATE TABLE IF NOT EXISTS roi_embedding (
                 model TEXT NOT NULL,
                 PRIMARY KEY (roi_id, model),
                 FOREIGN KEY (roi_id) REFERENCES roi (id) ON DELETE CASCADE);'''
+
+# Finds a media's rois without scanning the whole roi table: DetectorThread._load_media checks
+# every pending media for rois, and deleting a media cascades to its rois
+ROI_MEDIA_INDEX = '''CREATE INDEX IF NOT EXISTS roi_media_id ON roi (media_id);'''
 
 INDIVIDUAL_TABLE = '''CREATE TABLE IF NOT EXISTS {name} (
                 id INTEGER PRIMARY KEY,
@@ -151,6 +155,7 @@ def setup_database(key, filepath, db=None):
 
         # ROI
         cursor.execute(ROI_TABLE.format(name="roi"))
+        cursor.execute(ROI_MEDIA_INDEX)
         cursor.execute(ROI_EMBEDDING_TABLE)
 
         # INDIVIDUAL
@@ -346,7 +351,17 @@ def _migrate_3_to_4(db):
     db.execute(ROI_EMBEDDING_TABLE)
 
 
-MIGRATIONS = {1: _migrate_1_to_2, 2: _migrate_2_to_3, 3: _migrate_3_to_4}
+def _migrate_4_to_5(db):
+    """
+    Index roi.media_id
+
+    Without it, looking up a media's rois scans the whole roi table, once per media in
+    DetectorThread._load_media, so loading media grew with media x rois
+    """
+    db.execute(ROI_MEDIA_INDEX)
+
+
+MIGRATIONS = {1: _migrate_1_to_2, 2: _migrate_2_to_3, 3: _migrate_3_to_4, 4: _migrate_4_to_5}
 
 
 def migrate_database(db, filepath):
