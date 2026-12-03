@@ -12,7 +12,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from matchypatchy.database.thumbnails import save_roi_thumbnail
 from matchypatchy.database.media import get_sha256, native_relative_path
-from matchypatchy.models import get_path, get_model_params
+from matchypatchy.models import get_path, get_model_params, load_model
 
 
 logger = logging.getLogger(__name__)
@@ -128,8 +128,7 @@ class AnimlThread(QThread):
         self.prompt_update.emit("Loading media...")
         self._load_media()
         if self.DETECTOR_KEY is not None:
-            # remove size from the model key to get the model type for animl.load_detector
-            model_type = '_'.join(self.DETECTOR_KEY.split('_')[0:2]).lower()
+            model_type = load_model('MODELS')[self.DETECTOR_KEY]['model_type']
             self.prompt_update.emit("Loading detector...")
             self.detector = animl.load_detector(self.md_filepath, model_type=model_type, 
                                                 device=self.device, quiet=False)

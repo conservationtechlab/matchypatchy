@@ -53,8 +53,8 @@ class DownloadMLThread(QThread):
 
     def download_model(self, key):
         """Download every file of a model that isn't there yet"""
-        names = _as_list(self.models[key][0])
-        urls = _as_list(self.models[key][1])
+        names = _as_list(self.models[key]['files'])
+        urls = _as_list(self.models[key]['urls'])
         for name, url in zip(names, urls):
             final_path = self.ml_dir / name
             if final_path.exists():

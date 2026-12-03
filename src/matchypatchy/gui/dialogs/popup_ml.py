@@ -40,9 +40,10 @@ class MLDownloadPopup(QDialog):
         self.models = list(self.models)  # convert to ordered list
         self.checkboxes = {}  # {model key: QCheckBox}
         # Group the checkboxes under a label per model type
-        sections = [("Detector Models", self.ml_cfg.get('DETECTOR_MODELS') or []),
-                    ("Re-Identification Models", self.ml_cfg.get('REID_MODELS') or []),
-                    ("Viewpoint Models", self.ml_cfg.get('VIEWPOINT_MODELS') or [])]
+        kinds = [("Detector Models", 'detector'), ("Re-Identification Models", 'reid'),
+                 ("Viewpoint Models", 'viewpoint')]
+        sections = [(title, [m for m in self.models if self.ml_cfg['MODELS'][m].get('kind') == kind])
+                    for title, kind in kinds]
         listed = {m for _, keys in sections for m in keys}
         # anything in MODELS that isn't assigned a type
         sections.append(("Other Models", [m for m in self.models if m not in listed]))
@@ -198,7 +199,7 @@ class MLOptionsPopup(QDialog):
         self.detector = QComboBox()
         layout.addWidget(self.detector_label)
         layout.addWidget(self.detector)
-        self.available_detectors = ['None'] + self.get_subset('DETECTOR_MODELS')
+        self.available_detectors = ['None'] + self.get_subset('detector')
         self.detector.addItems(self.available_detectors)
 
         # Re-ID
@@ -206,7 +207,7 @@ class MLOptionsPopup(QDialog):
         self.reid = QComboBox()
         layout.addWidget(self.reid_label)
         layout.addWidget(self.reid)
-        self.available_reids = self.get_subset('REID_MODELS')
+        self.available_reids = self.get_subset('reid')
         self.reid.addItems(self.available_reids)
 
         # Viewpoint
@@ -214,7 +215,7 @@ class MLOptionsPopup(QDialog):
         self.viewpoint = QComboBox()
         layout.addWidget(self.viewpoint_label)
         layout.addWidget(self.viewpoint)
-        self.available_viewpoints = ['None'] + self.get_subset('VIEWPOINT_MODELS')
+        self.available_viewpoints = ['None'] + self.get_subset('viewpoint')
         self.viewpoint.addItems(self.available_viewpoints)
 
         # Ok/Cancel
@@ -231,8 +232,9 @@ class MLOptionsPopup(QDialog):
         return models.downloaded_models(self.ml_dir, self.ml_cfg['MODELS'])
 
     def get_subset(self, subset):
-        """Downloaded models of the given type (eg. 'REID_MODELS'), in models.yml order"""
-        return [m for m in self.ml_cfg.get(subset) or [] if m in self.available_models]
+        """Downloaded models of the given kind (eg. 'reid'), in models.yml order"""
+        return [m for m, spec in self.ml_cfg['MODELS'].items()
+                if spec.get('kind') == subset and m in self.available_models]
 
     def select_sequence(self):
         """Return whether sequence is checked"""

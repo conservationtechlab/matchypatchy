@@ -35,6 +35,9 @@ def _model_params(monkeypatch):
     """
     monkeypatch.setattr(animl_thread, "get_model_params",
                         lambda key: (None, None) if key is None else (1280, True))
+    # run() reads the detector's model_type from models.yml
+    monkeypatch.setattr(animl_thread, "load_model",
+                        lambda key=None: {"md": {"kind": "detector", "model_type": "megadetector_v5a"}})
 
 
 class SignalSpy:
