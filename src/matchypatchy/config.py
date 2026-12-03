@@ -25,7 +25,7 @@ class mpConfig():
         self.ML_DIR = home_dir / 'Models'
         self.THUMBNAIL_DIR = home_dir / 'Thumbnails'
         self.FRAME_DIR = home_dir / 'Frames'
-        self.BATCH_SIZE = 1
+        self.DETECTOR_BATCH_SIZE = 1
         self.N_FRAMES = 3
         self.SMART_FRAMES = True
         self.VIDEO_FPS = 1
@@ -63,7 +63,7 @@ class mpConfig():
                 self.ML_DIR = self.HOME_DIR / 'Models'
                 self.THUMBNAIL_DIR = self.HOME_DIR / 'Thumbnails'
                 self.FRAME_DIR = self.HOME_DIR / 'Frames'
-                self.BATCH_SIZE = cfg.get('BATCH_SIZE', 1)
+                self.DETECTOR_BATCH_SIZE = cfg.get('DETECTOR_BATCH_SIZE', 1)
                 self.VIDEO_FPS = cfg.get('VIDEO_FPS', 1)
                 self.N_FRAMES = cfg.get('N_FRAMES', 3)
                 self.SMART_FRAMES = cfg.get('SMART_FRAMES', True)
@@ -92,7 +92,7 @@ class mpConfig():
             'DB_DIR': str(self.DB_DIR),
             'ML_DIR': str(self.ML_DIR),
             'THUMBNAIL_DIR': str(self.THUMBNAIL_DIR),
-            'BATCH_SIZE': self.BATCH_SIZE,
+            'DETECTOR_BATCH_SIZE': self.DETECTOR_BATCH_SIZE,
             'VIDEO_FPS': self.VIDEO_FPS,
             'N_FRAMES': self.N_FRAMES,
             'SMART_FRAMES': self.SMART_FRAMES,
@@ -112,7 +112,7 @@ class mpConfig():
         self.ML_DIR = self.HOME_DIR / 'Models'
         self.THUMBNAIL_DIR = self.HOME_DIR / 'Thumbnails'
         self.FRAME_DIR = self.HOME_DIR / 'Frames'
-        self.BATCH_SIZE = 1
+        self.DETECTOR_BATCH_SIZE = 1
         self.VIDEO_FPS = 1
         self.N_FRAMES = 3
         self.SMART_FRAMES = True

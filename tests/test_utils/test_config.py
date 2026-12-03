@@ -96,7 +96,7 @@ class TestMpConfigSaveLoad:
             data = yaml.safe_load(f)
         for key in ("DB_DIR", "ML_DIR", "THUMBNAIL_DIR", "VIDEO_FPS",
                     "N_FRAMES", "SMART_FRAMES", "KNN", "SEQUENCE_DURATION",
-                    "DEVICE"):
+                    "DEVICE", "DETECTOR_BATCH_SIZE"):
             assert key in data, f"Expected key {key!r} in saved config"
 
     def test_load_restores_knn(self, tmp_path):
@@ -217,6 +217,18 @@ class TestMpConfigSetDefault:
         cfg.VIDEO_FPS = 9999
         cfg.set_default()
         assert cfg.VIDEO_FPS == 1
+
+    def test_detector_batch_size_is_saved_and_loaded(self, tmp_path):
+        home = tmp_path / "project"
+        cfg = mpConfig(home)
+        cfg.update({"DETECTOR_BATCH_SIZE": 8})
+        assert mpConfig(home).DETECTOR_BATCH_SIZE == 8
+
+    def test_set_default_resets_detector_batch_size(self, tmp_path):
+        cfg = mpConfig(tmp_path / "project")
+        cfg.DETECTOR_BATCH_SIZE = 8
+        cfg.set_default()
+        assert cfg.DETECTOR_BATCH_SIZE == 1
 
     def test_set_default_resets_n_frames(self, tmp_path):
         home = tmp_path / "project"
