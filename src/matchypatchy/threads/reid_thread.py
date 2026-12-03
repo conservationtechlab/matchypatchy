@@ -29,7 +29,7 @@ class ReIDThread(QThread):
         self.mpDB = mpDB
         self.cfg = cfg
         self.device = self.cfg.DEVICE
-        self.batch_size = 1  # set to 1 for now
+        self.batch_size = cfg.REID_BATCH_SIZE  # rois per viewpoint / re-id model run
         self.reid_key = mloptions['REID_KEY']
         self.viewpoint_key = mloptions['VIEWPOINT_KEY']
         self.reid_filepath = get_path(self.cfg.ML_DIR, self.reid_key)

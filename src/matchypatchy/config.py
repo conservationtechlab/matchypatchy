@@ -26,6 +26,8 @@ class mpConfig():
         self.THUMBNAIL_DIR = home_dir / 'Thumbnails'
         self.FRAME_DIR = home_dir / 'Frames'
         self.DETECTOR_BATCH_SIZE = 1
+        # not in the settings dialog yet: the re-id models can't run batches > 1
+        self.REID_BATCH_SIZE = 1
         self.N_FRAMES = 3
         self.SMART_FRAMES = True
         self.VIDEO_FPS = 1
@@ -64,6 +66,7 @@ class mpConfig():
                 self.THUMBNAIL_DIR = self.HOME_DIR / 'Thumbnails'
                 self.FRAME_DIR = self.HOME_DIR / 'Frames'
                 self.DETECTOR_BATCH_SIZE = cfg.get('DETECTOR_BATCH_SIZE', 1)
+                self.REID_BATCH_SIZE = cfg.get('REID_BATCH_SIZE', 1)
                 self.VIDEO_FPS = cfg.get('VIDEO_FPS', 1)
                 self.N_FRAMES = cfg.get('N_FRAMES', 3)
                 self.SMART_FRAMES = cfg.get('SMART_FRAMES', True)
@@ -93,6 +96,7 @@ class mpConfig():
             'ML_DIR': str(self.ML_DIR),
             'THUMBNAIL_DIR': str(self.THUMBNAIL_DIR),
             'DETECTOR_BATCH_SIZE': self.DETECTOR_BATCH_SIZE,
+            'REID_BATCH_SIZE': self.REID_BATCH_SIZE,
             'VIDEO_FPS': self.VIDEO_FPS,
             'N_FRAMES': self.N_FRAMES,
             'SMART_FRAMES': self.SMART_FRAMES,
@@ -113,6 +117,8 @@ class mpConfig():
         self.THUMBNAIL_DIR = self.HOME_DIR / 'Thumbnails'
         self.FRAME_DIR = self.HOME_DIR / 'Frames'
         self.DETECTOR_BATCH_SIZE = 1
+        # not in the settings dialog yet: the re-id models can't run batches > 1
+        self.REID_BATCH_SIZE = 1
         self.VIDEO_FPS = 1
         self.N_FRAMES = 3
         self.SMART_FRAMES = True

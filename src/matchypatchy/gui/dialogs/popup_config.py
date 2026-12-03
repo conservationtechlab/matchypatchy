@@ -167,6 +167,14 @@ class ConfigPopup(UsesProject, QDialog):
         batch_layout.addStretch()
         layout.addLayout(batch_layout)
 
+        # REID BATCH SIZE: kept in sync with the config but not in the layout until the
+        # re-id models can run batches > 1; add it next to the detector's to show it
+        self.reid_batch_size = QLineEdit()
+        self.reid_batch_size.setFixedWidth(self.edit_width)
+        self.reid_batch_size.setToolTip("Number of ROIs the viewpoint and re-ID models process at once.")
+        self.reid_batch_size.setText(str(self.cfg.REID_BATCH_SIZE))
+        self.reid_batch_size.textChanged.connect(self.update_batch_size)
+
         # NUM MATCHES
         nummatches_layout = QHBoxLayout()
         nummatches_label = QLabel("Max # of Matches:")
@@ -289,7 +297,7 @@ class ConfigPopup(UsesProject, QDialog):
 
     # settings this dialog edits
     SETTINGS = ("KNN", "SEQUENCE_DURATION", "SMART_FRAMES",
-                "VIDEO_FPS", "N_FRAMES", "DETECTOR_BATCH_SIZE", "DEVICE", "REID_KEY")
+                "VIDEO_FPS", "N_FRAMES", "DETECTOR_BATCH_SIZE", "REID_BATCH_SIZE", "DEVICE", "REID_KEY")
 
     def _settings(self):
         """Current values of the settings this dialog edits"""
@@ -328,7 +336,7 @@ class ConfigPopup(UsesProject, QDialog):
         """Show the current project's values, eg. after switching project"""
         self.ml_dir = Path(self.cfg.ML_DIR)
         fields = (self.home_dir, self.visualizer_model, self.nummatches, self.sequence_duration,
-                  self.smart_frames, self.video_fps, self.n_frames, self.batch_size, self.device)
+                  self.smart_frames, self.video_fps, self.n_frames, self.batch_size, self.reid_batch_size, self.device)
         # filling the fields must not trigger their save handlers
         for field in fields:
             field.blockSignals(True)
@@ -341,6 +349,7 @@ class ConfigPopup(UsesProject, QDialog):
         self.video_fps.setText(str(self.cfg.VIDEO_FPS))
         self.n_frames.setText(str(self.cfg.N_FRAMES))
         self.batch_size.setText(str(self.cfg.DETECTOR_BATCH_SIZE))
+        self.reid_batch_size.setText(str(self.cfg.REID_BATCH_SIZE))
         self.device.setCurrentText(self.DEVICE_OPTIONS.get(self.cfg.DEVICE, "CPU"))
         for field in fields:
             field.blockSignals(False)
@@ -443,13 +452,15 @@ class ConfigPopup(UsesProject, QDialog):
             pass
 
     def update_batch_size(self):
-        """Update detector batch size setting"""
-        try:
-            batch_size = int(self.batch_size.text())
-            if batch_size > 0:
-                self.cfg.DETECTOR_BATCH_SIZE = batch_size
-        except ValueError:
-            pass
+        """Update the detector and re-id batch size settings, connected to both fields"""
+        for field, setting in ((self.batch_size, "DETECTOR_BATCH_SIZE"),
+                               (self.reid_batch_size, "REID_BATCH_SIZE")):
+            try:
+                batch_size = int(field.text())
+                if batch_size > 0:
+                    setattr(self.cfg, setting, batch_size)
+            except ValueError:
+                pass
 
     def change_device(self):
         """Change hardware device for running models between CPU and CUDA-enabled GPU"""
