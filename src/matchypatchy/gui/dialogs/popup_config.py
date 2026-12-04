@@ -154,18 +154,31 @@ class ConfigPopup(UsesProject, QDialog):
 
         # DETECTOR BATCH SIZE
         batch_layout = QHBoxLayout()
-        batch_label = QLabel("Detector Batch Size:")
-        batch_label.setToolTip("Number of images or video frames the detector processes at once. "
-                               "Larger batches can be faster on a GPU but use more memory.")
-        batch_label.setFixedWidth(self.label_width)
-        batch_layout.addWidget(batch_label)
+        detector_batch_label = QLabel("Detector Batch Size:")
+        detector_batch_label.setToolTip("Number of images or video frames the detector processes at once. "
+                                       "Larger batches can be faster on a GPU but use more memory.")
+        detector_batch_label.setFixedWidth(self.label_width)
+        batch_layout.addWidget(detector_batch_label)
         self.batch_size = QLineEdit()
         self.batch_size.setFixedWidth(self.edit_width)
         self.batch_size.setText(str(self.cfg.DETECTOR_BATCH_SIZE))
-        self.batch_size.textChanged.connect(self.update_batch_size)
+        self.batch_size.textChanged.connect(self.update_detector_batch_size)
         batch_layout.addWidget(self.batch_size, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        # REID BATCH SIZE: NOT YET EDITABLE, SET TO 1 FOR NOW
+        reid_batch_label = QLabel("REID Batch Size:")
+        reid_batch_label.setFixedWidth(self.label_width)
+        #batch_layout.addWidget(reid_batch_label)
+
+        self.reid_batch_size = QLineEdit()
+        self.reid_batch_size.setFixedWidth(self.edit_width)
+        self.reid_batch_size.setToolTip("Number of ROIs the viewpoint and re-ID models process at once.")
+        self.reid_batch_size.setText(str(self.cfg.REID_BATCH_SIZE))
+        self.reid_batch_size.textChanged.connect(self.update_reid_batch_size)
+        #batch_layout.addWidget(self.reid_batch_size, alignment=Qt.AlignmentFlag.AlignLeft)
         batch_layout.addStretch()
         layout.addLayout(batch_layout)
+
 
         # NUM MATCHES
         nummatches_layout = QHBoxLayout()
@@ -289,7 +302,7 @@ class ConfigPopup(UsesProject, QDialog):
 
     # settings this dialog edits
     SETTINGS = ("KNN", "SEQUENCE_DURATION", "SMART_FRAMES",
-                "VIDEO_FPS", "N_FRAMES", "DETECTOR_BATCH_SIZE", "DEVICE", "REID_KEY")
+                "VIDEO_FPS", "N_FRAMES", "DETECTOR_BATCH_SIZE", "REID_BATCH_SIZE", "DEVICE", "REID_KEY")
 
     def _settings(self):
         """Current values of the settings this dialog edits"""
@@ -328,7 +341,7 @@ class ConfigPopup(UsesProject, QDialog):
         """Show the current project's values, eg. after switching project"""
         self.ml_dir = Path(self.cfg.ML_DIR)
         fields = (self.home_dir, self.visualizer_model, self.nummatches, self.sequence_duration,
-                  self.smart_frames, self.video_fps, self.n_frames, self.batch_size, self.device)
+                  self.smart_frames, self.video_fps, self.n_frames, self.batch_size, self.reid_batch_size, self.device)
         # filling the fields must not trigger their save handlers
         for field in fields:
             field.blockSignals(True)
@@ -341,6 +354,7 @@ class ConfigPopup(UsesProject, QDialog):
         self.video_fps.setText(str(self.cfg.VIDEO_FPS))
         self.n_frames.setText(str(self.cfg.N_FRAMES))
         self.batch_size.setText(str(self.cfg.DETECTOR_BATCH_SIZE))
+        self.reid_batch_size.setText(str(self.cfg.REID_BATCH_SIZE))
         self.device.setCurrentText(self.DEVICE_OPTIONS.get(self.cfg.DEVICE, "CPU"))
         for field in fields:
             field.blockSignals(False)
@@ -442,12 +456,21 @@ class ConfigPopup(UsesProject, QDialog):
         except ValueError:
             pass
 
-    def update_batch_size(self):
-        """Update detector batch size setting"""
+    def update_detector_batch_size(self):
+        """Update the detector batch size settings"""
         try:
             batch_size = int(self.batch_size.text())
             if batch_size > 0:
                 self.cfg.DETECTOR_BATCH_SIZE = batch_size
+        except ValueError:
+            pass
+
+    def update_reid_batch_size(self):
+        """Update the re-id batch size setting"""
+        try:
+            batch_size = int(self.reid_batch_size.text())
+            if batch_size > 0:
+                self.cfg.REID_BATCH_SIZE = batch_size
         except ValueError:
             pass
 

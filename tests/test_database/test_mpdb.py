@@ -477,6 +477,24 @@ class TestEmbeddings:
         assert len(result["embeddings"]) == 1
         assert len(result["embeddings"][0]) == 128
 
+    def test_add_batch_of_embeddings(self, tmp_db):
+        """ReIDThread adds a batch at once: a list of roi ids and an array with one row each"""
+        db, _ = tmp_db
+        station_id = db.add_station("BatchStation", 0, 0, 1)
+        upload_id = db.add_upload("/img")
+        roi_ids = [db.add_roi(db.add_media(upload_id, f"b_{i}.jpg", f"batch_sha_{i}" * 6, ".jpg",
+                                           "2024-01-01", station_id), 0, 0.1, 0.2, 0.3, 0.4)
+                   for i in range(3)]
+        embs = np.arange(3 * 8, dtype=np.float32).reshape(3, 8)
+
+        db.add_emb([np.int64(r) for r in roi_ids], embs)
+
+        result = db.collection.get(ids=[str(r) for r in roi_ids], include=["embeddings"])
+        got = dict(zip(result["ids"], result["embeddings"]))
+        assert np.allclose([got[str(r)] for r in roi_ids], embs, atol=1e-5)
+        recorded = db.query("SELECT roi_id FROM roi_embedding ORDER BY roi_id")
+        assert [row[0] for row in recorded] == roi_ids
+
     def test_delete_embedding(self, populated_db):
         db, _, ids = populated_db
         emb = self._make_embedding()

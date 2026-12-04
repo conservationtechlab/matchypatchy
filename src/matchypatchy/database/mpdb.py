@@ -1134,13 +1134,19 @@ class MatchyPatchyDB():
         Add embedding to the active model's collection, or to model's when given
 
         Re-ID passes the model it ran, so its embeddings never land in another model's collection
+
+        emb_id and embedding are one roi id and its embedding, or a list of roi ids and their
+        embeddings (one row each); ReIDThread passes a whole batch, so it costs one add and one commit
         """
+        ids = [int(i) for i in np.atleast_1d(emb_id)]
         collection = self.collection if model is None else emb_collection(self.chroma, self.key, model)
-        collection.add(embeddings=[embedding], ids=[str(emb_id)])
+        # convert 1d (n,) array to (1, n) 2d array, chroma expects a 2d array for every add
+        collection.add(embeddings=list(np.atleast_2d(embedding)), ids=[str(i) for i in ids])
         # only for a roi that exists, an embedding without one is pruned on the next open
-        self.db.execute("""INSERT OR IGNORE INTO roi_embedding (roi_id, model)
-                           SELECT id, ? FROM roi WHERE id = ?;""",
-                        (self.emb_model if model is None else emb_model_key(model), int(emb_id)))
+        key = self.emb_model if model is None else emb_model_key(model)
+        self.db.executemany("""INSERT OR IGNORE INTO roi_embedding (roi_id, model)
+                               SELECT id, ? FROM roi WHERE id = ?;""",
+                            [(key, i) for i in ids])
         self.db.commit()
 
     def delete_emb(self, emb_id):
