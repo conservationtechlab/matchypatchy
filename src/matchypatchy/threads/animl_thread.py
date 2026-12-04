@@ -100,6 +100,7 @@ class AnimlThread(QThread):
         self.thumbnail_dir = cfg.THUMBNAIL_DIR
         self.device = cfg.DEVICE
         self.batch_size = cfg.DETECTOR_BATCH_SIZE  # images or video frames per detector run
+        self.decode_processes = cfg.DECODE_PROCESSES  # animl decodes batches in this many processes
         self.confidence_threshold = 0.1
         self.DETECTOR_KEY = DETECTOR_KEY
         self.md_filepath = get_path(self.ml_dir, DETECTOR_KEY)
@@ -327,7 +328,8 @@ class AnimlThread(QThread):
         if manifest.empty:
             return
         manifest = manifest.reset_index(drop=True)
-        batches = animl.iter_manifest_batches(manifest, self.resize, self.resize, batch_size=self.batch_size)
+        batches = animl.iter_manifest_batches(manifest, self.resize, self.resize, batch_size=self.batch_size,
+                                              decode_processes=self.decode_processes)
         try:
             for step in animl.detect_batches(self.detector, batches,
                                              confidence_threshold=self.confidence_threshold,

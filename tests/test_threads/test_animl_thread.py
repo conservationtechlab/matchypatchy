@@ -159,6 +159,7 @@ def _cfg(tmp_path, smart_frames=True, n_frames=2, batch_size=1):
         THUMBNAIL_DIR=str(tmp_path / "thumbs"),
         DEVICE="cpu",
         DETECTOR_BATCH_SIZE=batch_size,
+        DECODE_PROCESSES=0,
     )
 
 

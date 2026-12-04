@@ -109,6 +109,7 @@ def _make_thread(monkeypatch, n_rois, unreadable=()):
     thread.mpDB = db
     thread.device = "cpu"
     thread.batch_size = 1
+    thread.decode_processes = 0
     thread.viewpoint_filepath = "/fake/viewpoint.onnx"
     # (resize, normalize) as get_model_params returns them
     thread.viewpoint_params = (480, True)

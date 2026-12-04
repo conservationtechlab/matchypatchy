@@ -30,6 +30,7 @@ class ReIDThread(QThread):
         self.cfg = cfg
         self.device = self.cfg.DEVICE
         self.batch_size = cfg.REID_BATCH_SIZE  # rois per viewpoint / re-id model run
+        self.decode_processes = cfg.DECODE_PROCESSES  # animl decodes batches in this many processes
         self.reid_key = mloptions['REID_KEY']
         self.viewpoint_key = mloptions['VIEWPOINT_KEY']
         self.reid_filepath = get_path(self.cfg.ML_DIR, self.reid_key)
@@ -94,7 +95,8 @@ class ReIDThread(QThread):
                                                       normalize=self.viewpoint_params[1],
                                                       crop=True,
                                                       letterbox=False,
-                                                      batch_size=self.batch_size)
+                                                      batch_size=self.batch_size,
+                                                      decode_processes=self.decode_processes)
                 try:
                     # Cancel is checked before each batch, animl then raises Cancelled
                     for step in animl.classify_batches(model, batches, should_cancel=self.isInterruptionRequested):
@@ -136,7 +138,8 @@ class ReIDThread(QThread):
                                                       normalize=self.reid_params[1],
                                                       crop=True,
                                                       letterbox=False,
-                                                      batch_size=self.batch_size)
+                                                      batch_size=self.batch_size,
+                                                      decode_processes=self.decode_processes)
                 try:
                     # Cancel is checked before each batch, animl then raises Cancelled
                     for step in animl.embed_batches(model, batches, should_cancel=self.isInterruptionRequested):
