@@ -77,9 +77,12 @@ ROI_EMBEDDING_TABLE = '''CREATE TABLE IF NOT EXISTS roi_embedding (
                 PRIMARY KEY (roi_id, model),
                 FOREIGN KEY (roi_id) REFERENCES roi (id) ON DELETE CASCADE);'''
 
-# Finds a media's rois without scanning the whole roi table: DetectorThread._load_media checks
-# every pending media for rois, and deleting a media cascades to its rois
-ROI_MEDIA_INDEX = '''CREATE INDEX IF NOT EXISTS roi_media_id ON roi (media_id);'''
+# Lookups that otherwise scan a whole table: a media's rois (DetectorThread._load_media, media
+# deletes), a sequence's media (fetch_roi_media while matching) and an individual's rois
+# (roi counts, individual deletes and merges). Created after the media and roi tables
+INDEXES = ('''CREATE INDEX IF NOT EXISTS roi_media_id ON roi (media_id);''',
+           '''CREATE INDEX IF NOT EXISTS media_sequence_id ON media (sequence_id);''',
+           '''CREATE INDEX IF NOT EXISTS roi_individual_id ON roi (individual_id);''')
 
 INDIVIDUAL_TABLE = '''CREATE TABLE IF NOT EXISTS {name} (
                 id INTEGER PRIMARY KEY,
@@ -155,8 +158,9 @@ def setup_database(key, filepath, db=None):
 
         # ROI
         cursor.execute(ROI_TABLE.format(name="roi"))
-        cursor.execute(ROI_MEDIA_INDEX)
         cursor.execute(ROI_EMBEDDING_TABLE)
+        for index in INDEXES:
+            cursor.execute(index)
 
         # INDIVIDUAL
         cursor.execute(INDIVIDUAL_TABLE.format(name="individual"))
@@ -353,12 +357,14 @@ def _migrate_3_to_4(db):
 
 def _migrate_4_to_5(db):
     """
-    Index roi.media_id
+    Index roi.media_id, media.sequence_id and roi.individual_id
 
-    Without it, looking up a media's rois scans the whole roi table, once per media in
-    DetectorThread._load_media, so loading media grew with media x rois
+    Without them each lookup scans the whole table: DetectorThread._load_media scanned roi
+    once per media, so loading media grew with media x rois, and matching scanned roi for
+    every sequence it fetched
     """
-    db.execute(ROI_MEDIA_INDEX)
+    for index in INDEXES:
+        db.execute(index)
 
 
 MIGRATIONS = {1: _migrate_1_to_2, 2: _migrate_2_to_3, 3: _migrate_3_to_4, 4: _migrate_4_to_5}
