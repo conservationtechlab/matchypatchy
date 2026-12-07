@@ -1,26 +1,67 @@
+# Models MatchyPatchy can download. The copy on Box replaces this one when its
+# VERSION is higher and its SCHEMA matches what this release reads.
+#
+# SCHEMA: the layout of this file. Only change it when the layout changes, and
+# publish that file at a new link, so older releases keep getting updates.
+# VERSION: bump on every edit, or releases won't download the change.
+#
+# Each model:
+#   kind: detector, reid or viewpoint
+#   model_type: (detectors) the animl model type, eg. megadetector_v1000
+#   files / urls: the files to download, and where from, in the same order
+#   resize: input size in pixels
+#   mean / std: per-channel normalization, null for plain [0, 1] scaling
+#   min_matchypatchy / max_matchypatchy: (optional) the first / last release
+#       that can use the model; others don't list it. A model whose files change
+#       in a way older releases can't use gets a new key and new file names,
+#       with max_matchypatchy set on the old entry.
+SCHEMA: 1
 VERSION: 1
 
-MODELS: 
-  "MegaDetector": 
-    - ["md_v1000.0.0-sorrel.onnx"]
-    - ["https://sandiegozoo.box.com/shared/static/7z9xagk8zweu6op3dgdk386jf9ayl2gt.onnx"]
-  "miewid_v3": 
-    - ["miewid_v3.onnx", "miewid_v3.onnx.data"]
-    - ["https://sandiegozoo.box.com/shared/static/ppm0odjgscvpj9lf5ax86p3fqu5vraxw.onnx",
-       "https://sandiegozoo.box.com/shared/static/xi1dijx35ta2tqtu2sa28bd09ve9li6f.data"]
-  "Jaguar Viewpoint": 
-    - ["sdzwa_jaguar_viewpoint.onnx", "sdzwa_jaguar_viewpoint.onnx.data"]
-    - ["https://sandiegozoo.box.com/shared/static/nkuku5aeicg9hugo0hogdjxg667xodlb.onnx",
-       "https://sandiegozoo.box.com/shared/static/3563emet6b6tubtgtqce8144dlq3z8y5.data"]
-
-DETECTOR_MODELS: 
-  - "MegaDetector"
-
-REID_MODELS: ["miewid_v3"]
-VIEWPOINT_MODELS: ["Jaguar Viewpoint"]
+MODELS:
+  MegaDetector_v5a:
+    kind: detector
+    model_type: megadetector_v5a
+    files: [md_v5a0.0.onnx]
+    urls: [https://sandiegozoo.box.com/shared/static/r1v9y62l0h9uy2lnay5t7oe1igjtb5q5.onnx]
+    resize: 640
+    mean: null
+    std: null
+  MegaDetector_v1000_sorrel:
+    kind: detector
+    model_type: megadetector_v1000
+    files: [md_v1000.0.0-sorrel.onnx]
+    urls: [https://sandiegozoo.box.com/shared/static/7z9xagk8zweu6op3dgdk386jf9ayl2gt.onnx]
+    resize: 960
+    mean: null
+    std: null
+  MiewID_v3:
+    kind: reid
+    files: [miewid_v3.onnx, miewid_v3.onnx.data]
+    urls: [https://sandiegozoo.box.com/shared/static/ppm0odjgscvpj9lf5ax86p3fqu5vraxw.onnx,
+           https://sandiegozoo.box.com/shared/static/xi1dijx35ta2tqtu2sa28bd09ve9li6f.data]
+    resize: 440
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+  MegaDescriptor_L-384:
+    kind: reid
+    files: [megadescriptor_l_384.onnx, megadescriptor_l_384.onnx.data]
+    urls: [https://sandiegozoo.box.com/shared/static/rk8zydorzpgebwr6caqv51x4iyax2aoz.onnx,
+           https://sandiegozoo.box.com/shared/static/c7f9qcer2x8wt52vb0exbt8b910jd912.data]
+    resize: 384
+    mean: [0.5, 0.5, 0.5]
+    std: [0.5, 0.5, 0.5]
+  Jaguar Viewpoint:
+    kind: viewpoint
+    files: [sdzwa_jaguar_viewpoint.onnx, sdzwa_jaguar_viewpoint.onnx.data]
+    urls: [https://sandiegozoo.box.com/shared/static/nkuku5aeicg9hugo0hogdjxg667xodlb.onnx,
+           https://sandiegozoo.box.com/shared/static/3563emet6b6tubtgtqce8144dlq3z8y5.data]
+    resize: 480
+    mean: null
+    std: null
 
 VIEWPOINTS:
   'Any': "Any"
   'None': "None"
-  '0': "Right"
-  '1': "Left"
+  '0': "Left"
+  '1': "Right"

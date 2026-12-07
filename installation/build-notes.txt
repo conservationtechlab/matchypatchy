@@ -1,0 +1,13 @@
+Models
+
+Make sure models.DEV is false
+If updating models.yml, update schema in models.py
+
+Compatible change: edit the file on Box and bump VERSION.
+Incompatible change: add a new entry with a new key, new file names and min_matchypatchy, and set max_matchypatchy on the old entry.
+Before each release: copy the Box file into assets/models.yml.
+
+SCHEMA
+
+If updating schema, make sure to implement forward compatibility
+
