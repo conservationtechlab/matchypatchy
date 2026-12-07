@@ -27,8 +27,7 @@ from matchypatchy.gui.dialogs.popup_ml import MLOptionsPopup
 from matchypatchy.threads.sequence_thread import SequenceThread
 from matchypatchy.threads.animl_thread import AnimlThread
 from matchypatchy.threads.reid_thread import ReIDThread
-from matchypatchy.threads.model_download_thread import get_path
-
+from matchypatchy.models import get_path
 from matchypatchy import config
 from matchypatchy.project import UsesProject
 
@@ -300,7 +299,12 @@ class DisplayBase(UsesProject, QWidget):
             dialog = AlertPopup(self, f"Model(s) not downloaded: {', '.join(missing)}")
             dialog.show()
         elif self.mpDB.count("media") > 0:
-            self.cfg.update(mloptions)
+            # processing without a Re-ID model keeps matching on the last one used
+            saved = {k: v for k, v in mloptions.items() if not (k == 'REID_KEY' and v is None)}
+            self.cfg.update(saved)
+            if mloptions['REID_KEY'] is not None:
+                # roi fetches now mark the rois this model has embedded, Re-ID embeds the rest
+                self.mpDB.set_emb_model(mloptions['REID_KEY'])
             dialog = AlertPopup(self, "Processing Images...",
                                 title="Processing Images",
                                 progressbar=True, cancel_only=True)

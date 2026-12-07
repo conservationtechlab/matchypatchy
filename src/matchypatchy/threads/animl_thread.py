@@ -3,7 +3,6 @@ QThread Class for Processing BBox, Frames, BuildFileManifest with ANIML
 
 """
 import logging
-import os
 from pathlib import Path
 import animl
 import pandas as pd
@@ -12,10 +11,8 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from matchypatchy.database.thumbnails import save_roi_thumbnail
 from matchypatchy.database.media import get_sha256, native_relative_path
-from matchypatchy.threads.model_download_thread import get_path
+from matchypatchy.models import get_path, get_model_params, load_model
 
-
-MEGADETECTORv1000_SIZE = 960
 
 logger = logging.getLogger(__name__)
 
@@ -32,25 +29,12 @@ class BuildManifestThread(QThread):
         self.timezone = timezone
 
     def run(self):
-        """
-        Build the manifest one folder at a time, stopping between folders on interruption
-
-        animl.build_file_manifest reads every file's exif in one call and can't be
-        interrupted, so a recursive call kept scanning after the import popup was
-        cancelled. Calling it per folder (non-recursive) keeps animl's exif and
-        timestamp handling while letting Cancel stop the scan. Nothing is emitted
-        when interrupted.
-        """
-        parts = []
-        for directory, _, _ in os.walk(self.directory):
-            if self.isInterruptionRequested():
-                return
-            part = animl.build_file_manifest(directory, exif=True, data_timezone=self.timezone, recursive=False)
-            if not part.empty:
-                parts.append(part)
-        if self.isInterruptionRequested():
+        """Build the manifest; Cancel stops it between files and nothing is emitted"""
+        try:
+            self.data = animl.build_file_manifest(self.directory, exif=True, data_timezone=self.timezone,
+                                                  should_cancel=self.isInterruptionRequested)
+        except animl.Cancelled:
             return
-        self.data = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
         self.manifest.emit(self.data)
 
 
@@ -75,7 +59,7 @@ class VerifyNewBaseDirsThread(QThread):
             if not self.isInterruptionRequested():
                 base_dir_id = update[0]
                 directory = update[1]
-                media = self.mpDB.select("media", columns="relative_path, sha256", row_cond=f"base_dir_id = {base_dir_id}")
+                media = self.mpDB.select("media", columns="relative_path, sha256", row_cond="base_dir_id=?", params=(base_dir_id,))
                 # Saving only swaps base_dir, so each file must sit at its relative path under the new directory
                 expected = set()
                 hash_not_found_in_new_directory = []
@@ -87,7 +71,11 @@ class VerifyNewBaseDirsThread(QThread):
                 self.not_found_in_new_directory.append(hash_not_found_in_new_directory)
 
                 # Files in the new directory that no media of this upload would point to
-                new_data = animl.build_file_manifest(directory, exif=False)
+                try:
+                    new_data = animl.build_file_manifest(directory, exif=False,
+                                                         should_cancel=self.isInterruptionRequested)
+                except animl.Cancelled:
+                    return
                 hash_not_found_in_db = [f for f in new_data.get('filepath', []) if Path(f) not in expected]
                 self.not_found_in_db.append(hash_not_found_in_db)
 
@@ -111,10 +99,12 @@ class AnimlThread(QThread):
         self.n_frames = cfg.N_FRAMES
         self.thumbnail_dir = cfg.THUMBNAIL_DIR
         self.device = cfg.DEVICE
-        self.batch_size = 1  # Set a default batch size for processing images
+        self.batch_size = cfg.DETECTOR_BATCH_SIZE  # images or video frames per detector run
+        self.decode_processes = cfg.DECODE_PROCESSES  # animl decodes batches in this many processes
         self.confidence_threshold = 0.1
         self.DETECTOR_KEY = DETECTOR_KEY
         self.md_filepath = get_path(self.ml_dir, DETECTOR_KEY)
+        self.resize = get_model_params(DETECTOR_KEY)[0]
 
         self.media = None  # loaded in run(), off the GUI thread
         self.rois = None
@@ -129,8 +119,10 @@ class AnimlThread(QThread):
         self.prompt_update.emit("Loading media...")
         self._load_media()
         if self.DETECTOR_KEY is not None:
+            model_type = load_model('MODELS')[self.DETECTOR_KEY]['model_type']
             self.prompt_update.emit("Loading detector...")
-            self.detector = animl.load_detector(self.md_filepath, device=self.device)
+            self.detector = animl.load_detector(self.md_filepath, model_type=model_type, 
+                                                device=self.device, quiet=False)
         # imported ROIs without a box stay as they are when there's no detector to find one
         if self.detector is None:
             self.rois = self.rois.iloc[0:0]
@@ -159,13 +151,14 @@ class AnimlThread(QThread):
     def detect_images(self):
         """Extract bboxes for images using ANIML"""
 
-        # detect new images
-        for batch_start in range(0, len(self.images), self.batch_size):
+        # detect new images; without a detector, take them one at a time
+        if self.detector is None:
+            batches = ((self.images.iloc[[i]], None) for i in range(len(self.images)))
+        else:
+            batches = self._detect_batches(self.images)
+        for image_batch, detections in batches:
             if self.isInterruptionRequested():
                 break
-
-            batch_end = min(batch_start + self.batch_size, len(self.images))
-            image_batch = self.images.iloc[batch_start:batch_end]
 
             # if no detector is selected, use the full image as the ROI
             if self.detector is None:
@@ -180,9 +173,8 @@ class AnimlThread(QThread):
                     'ext': img['ext']
                 } for _, img in image_batch.iterrows()])
 
-            # run detector
+            # detector results
             else:
-                detections = self._detect(image_batch, batch_size=self.batch_size)
                 if detections is None:
                     self.progress_count += len(image_batch)
                     self.progress_update.emit(round(100 * (self.progress_count / self.to_process)))
@@ -198,34 +190,32 @@ class AnimlThread(QThread):
                 bbox_w = roi['bbox_w']
                 bbox_h = roi['bbox_h']
 
-                # do not add emb_id, to be determined later
+                # embedded later by Process
                 roi_id = self.mpDB.add_roi(roi['id'],  #media id
                                            frame,
                                            bbox_x, bbox_y, bbox_w, bbox_h,
                                            viewpoint=None,
                                            individual_id=None,
-                                           emb=0)
+                                           commit=False)
                 # save thumbnails
                 roi_thumbnail = save_roi_thumbnail(self.thumbnail_dir,
                                                    roi['filepath'],
                                                    roi['ext'],
                                                    frame,
                                                    bbox_x, bbox_y, bbox_w, bbox_h)
-                self.mpDB.add_thumbnail("roi", roi_id, roi_thumbnail)
+                self.mpDB.add_thumbnail("roi", roi_id, roi_thumbnail, commit=False)
 
+            # increment progress and emit signal; the whole batch in one commit
             self._mark_done(image_batch, 'id')
             self.progress_count += len(image_batch)
             self.progress_update.emit(round(100 * (self.progress_count / self.to_process)))
 
-        # Process existing rois without bbox
-        for batch_start in range(0, len(self.rois), self.batch_size):
+        # Process existing rois without bbox; several can share a file, which is detected once
+        for files, detections in self._detect_batches(self.rois.drop_duplicates('filepath')):
             if self.isInterruptionRequested():
                 break
-                
-            batch_end = min(batch_start + self.batch_size, len(self.rois))
-            roi_batch = self.rois.iloc[batch_start:batch_end]
+            roi_batch = self.rois[self.rois['filepath'].isin(files['filepath'])]
 
-            detections = self._detect(roi_batch, batch_size=self.batch_size)
             if detections is None:
                 self.progress_count += len(roi_batch)
                 self.progress_update.emit(round(100 * (self.progress_count / self.to_process)))
@@ -235,19 +225,10 @@ class AnimlThread(QThread):
             # each ROI takes its most confident detection (writing them all left the last one)
             detections = detections.sort_values('conf', ascending=False).drop_duplicates('id')
 
-            for _, roi in detections.iterrows():
-                frame = roi['frame'] if 'frame' in roi.index else 0
-
-                bbox_x = roi['bbox_x']
-                bbox_y = roi['bbox_y']
-                bbox_w = roi['bbox_w']
-                bbox_h = roi['bbox_h']
-
-                # do not add emb_id, to be determined later
-                self.mpDB.edit_row('roi',
-                                    roi['id'],
-                                    {"bbox_x": bbox_x, "bbox_y": bbox_y,
-                                     "bbox_w": bbox_w, "bbox_h": bbox_h})
+            # embedded later by Process; the whole batch in one commit
+            self.mpDB.batch_edit('roi', {roi['id']: {"bbox_x": roi['bbox_x'], "bbox_y": roi['bbox_y'],
+                                                     "bbox_w": roi['bbox_w'], "bbox_h": roi['bbox_h']}
+                                         for _, roi in detections.iterrows()})
 
             self._mark_done(roi_batch, 'media_id')
             self.progress_count += len(roi_batch)
@@ -256,17 +237,19 @@ class AnimlThread(QThread):
     def detect_videos(self):
         """Get bounding boxes for media and rois without bbox using ANIML detector"""
 
-        # 2 GET BOXES
-        for media_id, video in self.videos.groupby('id'):
+        # 2 GET BOXES; with a detector, each video as soon as its last frame is done
+        if self.detector is None:
+            videos = ((media_id, video, None) for media_id, video in self.videos.groupby('id'))
+        else:
+            # create a generator for videos
+            videos = self._finished_videos()
+        for media_id, video, results in videos:
             if not self.isInterruptionRequested():
 
                 # if no detector is selected, use the whole first frame as the ROI, as for images
                 if self.detector is None:
                     top_frames = video.iloc[[0]].assign(bbox_x=0, bbox_y=0, bbox_w=1, bbox_h=1)
                 else:
-                    # one frame at a time: MegaDetector v1000 only returns detections
-                    # for the first image of a batch
-                    results = self._detect(video, batch_size=self.batch_size, calculate_clarity=True)
                     if results is None:
                         self.progress_count += 1
                         self.progress_update.emit(round(100 * (self.progress_count / self.to_process)))
@@ -284,17 +267,17 @@ class AnimlThread(QThread):
                     bbox_w = roi['bbox_w']
                     bbox_h = roi['bbox_h']
 
-                    # do not add emb_id, to be determined later
+                    # embedded later by Process
                     roi_id = self.mpDB.add_roi(media_id, int(frame),
                                                bbox_x, bbox_y, bbox_w, bbox_h,
                                                viewpoint=None,
                                                individual_id=None,
-                                               emb=0)
+                                               commit=False)
                     # save thumbnails
                     roi_thumbnail = save_roi_thumbnail(self.thumbnail_dir,
                                                        roi['filepath'], roi['ext'], frame,
                                                        bbox_x, bbox_y, bbox_w, bbox_h)
-                    self.mpDB.add_thumbnail("roi", roi_id, roi_thumbnail)
+                    self.mpDB.add_thumbnail("roi", roi_id, roi_thumbnail, commit=False)
                 self._mark_done(video.iloc[[0]], 'id')
             self.progress_count += 1
             self.progress_update.emit(round(100 * (self.progress_count / self.to_process)))
@@ -318,22 +301,68 @@ class AnimlThread(QThread):
         self.rois = self.rois.drop(columns=['bbox_x', 'bbox_y', 'bbox_w', 'bbox_h'])
 
     def _mark_done(self, manifest, media_column):
-        """Mark the manifest's media as through detection, except files that couldn't be read"""
-        read = manifest[~manifest['filepath'].isin(self.failed)]
-        self.mpDB.mark_detection_done(read[media_column].unique())
+        """
+        Mark the manifest's media as through detection, except files that couldn't be read
 
-    def _detect(self, manifest, **kwargs):
-        """Run the detector on the manifest's files, None if none of them could be read"""
-        results = animl.detect(self.detector,
-                               manifest,
-                               MEGADETECTORv1000_SIZE,
-                               MEGADETECTORv1000_SIZE,
-                               confidence_threshold=self.confidence_threshold,
-                               use_progress_bar=False,
-                               **kwargs)
-        # animl.detect silently leaves out files it can't load
-        read = {result['filepath'] for result in results}
-        for filepath in set(manifest['filepath']) - read:
-            logger.warning("Could not read %s, skipping it", filepath)
-            self.failed.add(filepath)
-        return results if results else None
+        Called once per batch (per video for videos) after its rois and thumbnails are
+        added with commit=False: this commit saves them all, one commit per batch
+        instead of two per roi. Commits even with nothing to mark, so no write is left pending.
+        """
+        read = manifest[~manifest['filepath'].isin(self.failed)]
+        self.mpDB.mark_detection_done(read[media_column].unique(), commit=False)
+        # commit batch to db
+        self.mpDB.db.commit()
+
+    def _detect_batches(self, manifest, **kwargs):
+        """
+        Run the detector over the manifest one batch at a time, yielding each batch's
+        manifest rows and their results (None if none of the batch's files could be read)
+
+        Used by detect_images, for rois without a box, and by _finished_videos. It replaces
+        calling animl.detect once per batch, which built a new loader every time: one loader
+        for the whole manifest keeps loading the next batch while the detector runs.
+        Cancel is checked before each batch; animl then raises Cancelled, which ends it.
+        Files that couldn't be read are logged and added to self.failed.
+        """
+        # nothing to detect, eg. no rois without a box; don't build a loader
+        if manifest.empty:
+            return
+        manifest = manifest.reset_index(drop=True)
+        batches = animl.iter_manifest_batches(manifest, self.resize, self.resize, batch_size=self.batch_size,
+                                              decode_processes=self.decode_processes)
+        try:
+            for step in animl.detect_batches(self.detector, batches,
+                                             confidence_threshold=self.confidence_threshold,
+                                             should_cancel=self.isInterruptionRequested, **kwargs):
+                failed = set(manifest.iloc[step.failed]['filepath'])
+                for filepath in failed - self.failed:
+                    logger.warning("Could not read %s, skipping it", filepath)
+                self.failed |= failed
+                # animl batches consecutive manifest rows
+                rows = manifest.iloc[step.index * self.batch_size:(step.index + 1) * self.batch_size]
+                yield rows, step.results or None
+        except animl.Cancelled:
+            return
+
+    def _finished_videos(self):
+        """
+        Detect all video frames, yielding (media id, frames, results) for each video once
+        its last frame is done; results is None if none of its frames could be read
+
+        Used by detect_videos. Frames of different videos share batches, so a batch can
+        end partway through a video: its results are kept until the rest of it is done.
+        """
+        # frames left to detect and detections held so far, per video
+        remaining = self.videos['filepath'].value_counts().to_dict()
+        found = {}
+        # calculate clarity for each frame, so the best frames can be selected later
+        for frames, results in self._detect_batches(self.videos, calculate_clarity=True):
+            # hold this batch's detections until their video is complete
+            for result in results or []:
+                found.setdefault(result['filepath'], []).append(result)
+            # count off this batch's frames; yield each video whose last frame is done
+            for filepath, n in frames['filepath'].value_counts().items():
+                remaining[filepath] -= n
+                if remaining[filepath] == 0:
+                    video = self.videos[self.videos['filepath'] == filepath]
+                    yield video['id'].iloc[0], video, found.pop(filepath, None)

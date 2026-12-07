@@ -441,9 +441,9 @@ class TestSelectEditDeleteCount:
         assert result is True
         assert db.count("individual") == 0
 
-    def test_command(self, populated_db):
+    def test_run_user_sql(self, populated_db):
         db, _, ids = populated_db
-        rows = db._command("SELECT COUNT(*) FROM media;")
+        rows = db.run_user_sql("SELECT COUNT(*) FROM media;")
         assert rows is not None
         assert rows[0][0] == 1
 
@@ -476,6 +476,24 @@ class TestEmbeddings:
         )
         assert len(result["embeddings"]) == 1
         assert len(result["embeddings"][0]) == 128
+
+    def test_add_batch_of_embeddings(self, tmp_db):
+        """ReIDThread adds a batch at once: a list of roi ids and an array with one row each"""
+        db, _ = tmp_db
+        station_id = db.add_station("BatchStation", 0, 0, 1)
+        upload_id = db.add_upload("/img")
+        roi_ids = [db.add_roi(db.add_media(upload_id, f"b_{i}.jpg", f"batch_sha_{i}" * 6, ".jpg",
+                                           "2024-01-01", station_id), 0, 0.1, 0.2, 0.3, 0.4)
+                   for i in range(3)]
+        embs = np.arange(3 * 8, dtype=np.float32).reshape(3, 8)
+
+        db.add_emb([np.int64(r) for r in roi_ids], embs)
+
+        result = db.collection.get(ids=[str(r) for r in roi_ids], include=["embeddings"])
+        got = dict(zip(result["ids"], result["embeddings"]))
+        assert np.allclose([got[str(r)] for r in roi_ids], embs, atol=1e-5)
+        recorded = db.query("SELECT roi_id FROM roi_embedding ORDER BY roi_id")
+        assert [row[0] for row in recorded] == roi_ids
 
     def test_delete_embedding(self, populated_db):
         db, _, ids = populated_db
@@ -645,6 +663,35 @@ class TestParameterisedQueries:
         db, _ = tmp_db
         iid = db.add_individual("O'Brien", None)
         assert db.select("individual", "id", row_cond="name=?", params=("O'Brien",)) == [(iid,)]
+
+    def test_select_join_binds_params(self, tmp_db):
+        db, _ = tmp_db
+        station = db.add_station("St. Mary's", None, None, 1)
+        db.add_station("Other", None, None, 1)
+        rows, _ = db.select_join("station", "survey", "station.survey_id = survey.id",
+                                 columns="station.id", row_cond="station.name=?", params=("St. Mary's",))
+        assert rows == [(station,)]
+
+    def test_stations_binds_params(self, tmp_db):
+        db, _ = tmp_db
+        station = db.add_station("St. Mary's", None, None, 1)
+        db.add_station("Other", None, None, 1)
+        rows, _ = db.stations(row_cond="station.name=?", params=("St. Mary's",))
+        assert [row[0] for row in rows] == [station]
+
+    def test_media_helpers_bind_params(self, tmp_db):
+        db, _ = tmp_db
+        station = db.add_station("S", None, None, 1)
+        upload = db.add_upload("/a")
+        mid = db.add_media(upload, "o'brien.jpg", "h1", ".jpg", "2024-01-01 10:00:00", station)
+        other = db.add_media(upload, "other.jpg", "h2", ".jpg", "2024-01-01 10:00:00", station)
+        rid = db.add_roi(mid, 0, 0.1, 0.1, 0.1, 0.1)
+        db.add_roi(other, 0, 0.1, 0.1, 0.1, 0.1)
+
+        rows, columns = db.get_media_with_filepath(row_cond="m.relative_path=?", params=("o'brien.jpg",))
+        assert [row[columns.index("id")] for row in rows] == [mid]
+        rows, columns = db.all_media(row_cond="relative_path=?", params=("o'brien.jpg",))
+        assert [row[columns.index("id")] for row in rows] == [rid]
 
     def test_delete_binds_params(self, tmp_db):
         db, _ = tmp_db

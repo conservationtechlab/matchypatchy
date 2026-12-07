@@ -11,6 +11,10 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# animl decode processes: half the cores up to 8; fewer than 4 decoded no faster than serial (0)
+DEFAULT_DECODE_PROCESSES = min(8, (os.cpu_count() or 1) // 2)
+DEFAULT_DECODE_PROCESSES = DEFAULT_DECODE_PROCESSES if DEFAULT_DECODE_PROCESSES >= 4 else 0
+
 
 class mpConfig():
     def __init__(self, home_dir):
@@ -25,7 +29,10 @@ class mpConfig():
         self.ML_DIR = home_dir / 'Models'
         self.THUMBNAIL_DIR = home_dir / 'Thumbnails'
         self.FRAME_DIR = home_dir / 'Frames'
-        self.BATCH_SIZE = 1
+        self.DETECTOR_BATCH_SIZE = 1
+        # not in the settings dialog yet: the re-id models can't run batches > 1
+        self.REID_BATCH_SIZE = 1
+        self.DECODE_PROCESSES = DEFAULT_DECODE_PROCESSES
         self.N_FRAMES = 3
         self.SMART_FRAMES = True
         self.VIDEO_FPS = 1
@@ -63,7 +70,9 @@ class mpConfig():
                 self.ML_DIR = self.HOME_DIR / 'Models'
                 self.THUMBNAIL_DIR = self.HOME_DIR / 'Thumbnails'
                 self.FRAME_DIR = self.HOME_DIR / 'Frames'
-                self.BATCH_SIZE = cfg.get('BATCH_SIZE', 1)
+                self.DETECTOR_BATCH_SIZE = cfg.get('DETECTOR_BATCH_SIZE', 1)
+                self.REID_BATCH_SIZE = cfg.get('REID_BATCH_SIZE', 1)
+                self.DECODE_PROCESSES = cfg.get('DECODE_PROCESSES', DEFAULT_DECODE_PROCESSES)
                 self.VIDEO_FPS = cfg.get('VIDEO_FPS', 1)
                 self.N_FRAMES = cfg.get('N_FRAMES', 3)
                 self.SMART_FRAMES = cfg.get('SMART_FRAMES', True)
@@ -92,7 +101,9 @@ class mpConfig():
             'DB_DIR': str(self.DB_DIR),
             'ML_DIR': str(self.ML_DIR),
             'THUMBNAIL_DIR': str(self.THUMBNAIL_DIR),
-            'BATCH_SIZE': self.BATCH_SIZE,
+            'DETECTOR_BATCH_SIZE': self.DETECTOR_BATCH_SIZE,
+            'REID_BATCH_SIZE': self.REID_BATCH_SIZE,
+            'DECODE_PROCESSES': self.DECODE_PROCESSES,
             'VIDEO_FPS': self.VIDEO_FPS,
             'N_FRAMES': self.N_FRAMES,
             'SMART_FRAMES': self.SMART_FRAMES,
@@ -112,7 +123,10 @@ class mpConfig():
         self.ML_DIR = self.HOME_DIR / 'Models'
         self.THUMBNAIL_DIR = self.HOME_DIR / 'Thumbnails'
         self.FRAME_DIR = self.HOME_DIR / 'Frames'
-        self.BATCH_SIZE = 1
+        self.DETECTOR_BATCH_SIZE = 1
+        # not in the settings dialog yet: the re-id models can't run batches > 1
+        self.REID_BATCH_SIZE = 1
+        self.DECODE_PROCESSES = DEFAULT_DECODE_PROCESSES
         self.VIDEO_FPS = 1
         self.N_FRAMES = 3
         self.SMART_FRAMES = True

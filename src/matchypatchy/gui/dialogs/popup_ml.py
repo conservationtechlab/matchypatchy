@@ -8,7 +8,8 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QGridLayout, QProgressBar,
                              QComboBox, QCheckBox, QLabel, QDialogButtonBox)
 from PyQt6.QtCore import Qt
 
-from matchypatchy.threads import model_download_thread
+from matchypatchy import models
+from matchypatchy.threads.model_download_thread import DownloadMLThread
 
 
 logger = logging.getLogger(__name__)
@@ -22,10 +23,10 @@ class MLDownloadPopup(QDialog):
         super().__init__(parent)
         self.ml_dir = parent.cfg.ML_DIR
         # Update model yml
-        update_confirmed = model_download_thread.update_model_yml()
+        update_confirmed = models.update_model_yml()
         logger.info(f"Model yaml update attempt: {update_confirmed}")
         # Load the model configuration after updating the YAML
-        self.ml_cfg = model_download_thread.load_model()
+        self.ml_cfg = models.load_model()
         self.models = self.ml_cfg['MODELS']
         self.checked_models = set()
         self.available_models = self.discover_models()
@@ -36,14 +37,30 @@ class MLDownloadPopup(QDialog):
 
         # Create layout for the checkboxes and add it to the dialog
         layout = QVBoxLayout(self)
-        self.checkbox_layout = QGridLayout()
-        layout.addLayout(self.checkbox_layout)
-        # Add checkboxes to the grid layout in two columns
         self.models = list(self.models)  # convert to ordered list
-        for i, m in enumerate(self.models):
-            checkbox = QCheckBox(m)
-            checkbox.stateChanged.connect(self.toggle_checkbox)
-            self.checkbox_layout.addWidget(checkbox, i, 0)
+        self.checkboxes = {}  # {model key: QCheckBox}
+        # Group the checkboxes under a label per model type
+        kinds = [("Detector Models", 'detector'), ("Re-Identification Models", 'reid'),
+                 ("Viewpoint Models", 'viewpoint')]
+        sections = [(title, [m for m in self.models if self.ml_cfg['MODELS'][m].get('kind') == kind])
+                    for title, kind in kinds]
+        listed = {m for _, keys in sections for m in keys}
+        # anything in MODELS that isn't assigned a type
+        sections.append(("Other Models", [m for m in self.models if m not in listed]))
+        for title, keys in sections:
+            keys = [m for m in keys if m in self.models]
+            if not keys:
+                continue
+            if self.checkboxes:
+                layout.addSpacing(10)
+            label = QLabel(title)
+            label.setStyleSheet("font-weight: bold;")
+            layout.addWidget(label)
+            for m in keys:
+                checkbox = QCheckBox(m)
+                checkbox.stateChanged.connect(self.toggle_checkbox)
+                layout.addWidget(checkbox)
+                self.checkboxes[m] = checkbox
 
         # Add OK and Cancel buttons
         layout.addSpacing(20)
@@ -64,7 +81,7 @@ class MLDownloadPopup(QDialog):
         layout.addWidget(self.warning_label)
 
         # Create thread ONCE, keep it running
-        self.build_thread = model_download_thread.DownloadMLThread(self.ml_dir)
+        self.build_thread = DownloadMLThread(self.ml_dir)
         self.build_thread.finished_ok.connect(self.on_download_result)
         self.build_thread.start()
 
@@ -73,26 +90,16 @@ class MLDownloadPopup(QDialog):
 
     def discover_models(self):
         """Models whose files are all downloaded, {key: path}"""
-        models_dict = {}
-        for m in self.models:
-            path = model_download_thread.get_path(self.ml_dir, m)
-            if path is not None:
-                models_dict[m] = path
-        return models_dict
+        return models.downloaded_models(self.ml_dir, self.ml_cfg['MODELS'])
 
     def set_checkboxes(self):
         """Set checkboxes for already downloaded models"""
         for m in self.available_models.keys():
-            checkbox = self.checkbox_layout.itemAtPosition(self.models.index(m), 0).widget()
-            checkbox.setChecked(True)
+            self.checkboxes[m].setChecked(True)
 
     def toggle_checkbox(self):
         """Check which models are checked, see if any new ones are checked"""
-        all_available = set()
-        for i, m in enumerate(self.models):
-            checkbox = self.checkbox_layout.itemAtPosition(i, 0).widget()
-            if checkbox.isChecked():
-                all_available.add(m)
+        all_available = {m for m, checkbox in self.checkboxes.items() if checkbox.isChecked()}
 
         # See if any are newly checked (not downloaded or already queued)
         newly_checked = all_available - set(self.available_models.keys()) - self.pending
@@ -128,7 +135,7 @@ class MLDownloadPopup(QDialog):
             self.warning_label.setText(f"{key}: {message}")
             self.warning_label.show()
             # untick so it can be ticked again to retry
-            checkbox = self.checkbox_layout.itemAtPosition(self.models.index(key), 0).widget()
+            checkbox = self.checkboxes[key]
             checkbox.blockSignals(True)
             checkbox.setChecked(False)
             checkbox.blockSignals(False)
@@ -174,7 +181,7 @@ class MLOptionsPopup(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
         self.ml_dir = parent.cfg.ML_DIR
-        self.ml_cfg = model_download_thread.load_model()
+        self.ml_cfg = models.load_model()
         self.available_models = self.discover_models()
 
         self.setWindowTitle('Model Options')
@@ -192,7 +199,7 @@ class MLOptionsPopup(QDialog):
         self.detector = QComboBox()
         layout.addWidget(self.detector_label)
         layout.addWidget(self.detector)
-        self.available_detectors = ['None'] + self.get_subset('DETECTOR_MODELS')
+        self.available_detectors = ['None'] + self.get_subset('detector')
         self.detector.addItems(self.available_detectors)
 
         # Re-ID
@@ -200,7 +207,7 @@ class MLOptionsPopup(QDialog):
         self.reid = QComboBox()
         layout.addWidget(self.reid_label)
         layout.addWidget(self.reid)
-        self.available_reids = self.get_subset('REID_MODELS')
+        self.available_reids = self.get_subset('reid')
         self.reid.addItems(self.available_reids)
 
         # Viewpoint
@@ -208,7 +215,7 @@ class MLOptionsPopup(QDialog):
         self.viewpoint = QComboBox()
         layout.addWidget(self.viewpoint_label)
         layout.addWidget(self.viewpoint)
-        self.available_viewpoints = ['None'] + self.get_subset('VIEWPOINT_MODELS')
+        self.available_viewpoints = ['None'] + self.get_subset('viewpoint')
         self.viewpoint.addItems(self.available_viewpoints)
 
         # Ok/Cancel
@@ -222,23 +229,12 @@ class MLOptionsPopup(QDialog):
 
     def discover_models(self):
         """Models whose files are all downloaded, {key: path to the main file}"""
-        models_dict = {}
-        for m in self.ml_cfg['MODELS']:
-            path = model_download_thread.get_path(self.ml_dir, m)
-            if path is not None:
-                models_dict[m] = path
-        return models_dict
+        return models.downloaded_models(self.ml_dir, self.ml_cfg['MODELS'])
 
     def get_subset(self, subset):
-        """Get the available models of subset type"""
-        models_dict = {}
-        for m in self.ml_cfg[subset]:
-            if m in self.available_models.keys():
-                path = self.ml_dir / self.available_models[m]
-                if path.exists():
-                    models_dict[m] = path
-        # if looking for a particular model, give back path
-        return list(models_dict)
+        """Downloaded models of the given kind (eg. 'reid'), in models.yml order"""
+        return [m for m, spec in self.ml_cfg['MODELS'].items()
+                if spec.get('kind') == subset and m in self.available_models]
 
     def select_sequence(self):
         """Return whether sequence is checked"""

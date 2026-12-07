@@ -1,3 +1,7 @@
+"""
+Setup logging configuration for the MatchyPatchy application.
+
+"""
 import logging
 import logging.handlers
 from pathlib import Path
