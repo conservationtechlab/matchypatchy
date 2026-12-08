@@ -314,17 +314,26 @@ class DisplayCompare(UsesProject, QWidget):
 
     # ALERT POPUP MANAGER ------------------------------------------------------
     def show_alert(self, prompt):
-        """Progress Popup for Match Thread"""
+        """
+        Progress Popup for Match Thread
+
+        Placed over the window before it is first shown: initialize shows it while the
+        compare page is still being laid out, so Qt put it in the corner and centred it
+        after mapping, and showing it again moved it, which the window manager drew as
+        the popup dropping by its title bar.
+        """
         if not hasattr(self, 'alert_box') or self.alert_box is None:
             self.alert_box = AlertPopup(self, prompt, progressbar=True, cancel_only=False)
         self.alert_box.update_prompt(prompt)
-        self.alert_box.show()
+        if not self.alert_box.isVisible():
+            self.alert_box.show()
 
     def update_prompt(self, prompt):
-        """Update the prompt in the progress popup"""
+        """Update the prompt in the progress popup, showing it again only if it was hidden"""
         if hasattr(self, 'alert_box') and self.alert_box is not None:
             self.alert_box.update_prompt(prompt)
-            self.alert_box.show()
+            if not self.alert_box.isVisible():
+                self.alert_box.show()
 
     def notify(self, prompt):
         """

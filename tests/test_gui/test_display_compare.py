@@ -305,3 +305,25 @@ class TestFinishCalculating:
         qc.finalize = MagicMock()
         qc.finish_calculating()
         qc.finalize.assert_not_called()
+
+class TestProgressPopup:
+    """The progress popup is placed once and not shown again while visible, so it doesn't jump"""
+
+    def test_placed_before_its_first_show(self):
+        from matchypatchy.gui.display_compare import DisplayCompare
+        dc = MagicMock()
+        dc.alert_box = MagicMock()
+        dc.alert_box.isVisible.return_value = False
+        DisplayCompare.show_alert(dc, "Initializing...")
+        calls = [c[0] for c in dc.alert_box.method_calls]
+        assert calls.index("move") < calls.index("show")
+
+    def test_visible_popup_is_not_shown_again(self):
+        from matchypatchy.gui.display_compare import DisplayCompare
+        dc = MagicMock()
+        dc.alert_box.isVisible.return_value = True
+        DisplayCompare.show_alert(dc, "Initializing...")
+        DisplayCompare.update_prompt(dc, "Checking cache...")
+        dc.alert_box.update_prompt.assert_called_with("Checking cache...")
+        dc.alert_box.show.assert_not_called()
+        dc.alert_box.move.assert_not_called()
