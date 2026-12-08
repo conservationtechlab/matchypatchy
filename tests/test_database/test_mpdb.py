@@ -556,6 +556,26 @@ class TestEmbeddings:
             assert result[rid][0] == [int(x) for x in single["ids"][0]]
             assert result[rid][1] == pytest.approx(single["distances"][0])
 
+    def test_batch_knn_splits_queries_under_the_sql_limit(self, tmp_db):
+        """With a large k each chroma call holds fewer rois, so it never binds too many variables"""
+        from unittest.mock import patch
+        db, _ = tmp_db
+        station_id = db.add_station("SplitStation", 0, 0, 1)
+        upload_id = db.add_upload("/img")
+        rng = np.random.default_rng(1)
+        roi_ids = []
+        for i in range(5):
+            mid = db.add_media(upload_id, f"sp_{i}.jpg", f"sp_sha_{i}" * 6, ".jpg", "2024-01-01", station_id)
+            rid = db.add_roi(mid, 0, 0.1, 0.2, 0.3, 0.4)
+            db.add_emb(rid, rng.random(16))
+            roi_ids.append(rid)
+        expected = db.batch_knn(roi_ids, k=3)
+        # limit 8 with k=3: two rois per call
+        with patch("matchypatchy.database.mpdb.CHROMA_MAX_SQL_VARIABLES", 8), \
+             patch.object(db.collection, "query", wraps=db.collection.query) as query:
+            assert db.batch_knn(roi_ids, k=3) == expected
+        assert [len(c.kwargs["query_embeddings"]) for c in query.call_args_list] == [2, 2, 1]
+
     def test_batch_knn_without_embeddings_is_empty(self, populated_db):
         db, _, ids = populated_db
         assert db.batch_knn([99999]) == {}

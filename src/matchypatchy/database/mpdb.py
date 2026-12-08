@@ -71,6 +71,8 @@ CASCADING_ROIS = {
 # names); writes to them are reported to change listeners. media and roi writes are
 # not, an import makes thousands of them
 REPORTED_TABLES = ("region", "survey", "station", "camera", "individual")
+# sqlite's limit on variables in one statement; a chroma query binds about one per neighbor returned
+CHROMA_MAX_SQL_VARIABLES = 32766
 # reported tables that a delete from a table also removes rows from (or unlinks, for region)
 CASCADES = {"region": ("survey",), "survey": ("station", "camera"), "station": ("camera",)}
 
@@ -1210,20 +1212,27 @@ class MatchyPatchyDB():
         """
         Query KNN for multiple ROI IDs at once (much faster than individual queries).
         Returns dict: {roi_id: (neighbor_ids, distances)}
-        """
-        query_ids_str = [str(qid) for qid in query_ids]
-        queries = self.collection.get(ids=query_ids_str, include=['embeddings'])
-        # chroma omits missing ids and does not preserve request order, so key by returned id
-        embeddings = dict(zip(queries['ids'], queries['embeddings']))
 
-        found = [roi_id for roi_id in query_ids if embeddings.get(str(roi_id)) is not None]
-        if not found:
-            return {}
-        # one query for all of them, chroma answers each embedding in order
-        knn = self.collection.query(query_embeddings=[embeddings[str(roi_id)] for roi_id in found],
-                                    n_results=k + 1)
-        return {roi_id: ([int(x) for x in ids], distances)
-                for roi_id, ids, distances in zip(found, knn['ids'], knn['distances'])}
+        Rois without an embedding are left out. The query is split so each chroma
+        call returns under CHROMA_MAX_SQL_VARIABLES neighbors in all, which chroma
+        otherwise fails on ("too many SQL variables"), eg. 200 rois with k=300.
+        """
+        results = {}
+        chunk_size = max(1, CHROMA_MAX_SQL_VARIABLES // (k + 1))
+        for start in range(0, len(query_ids), chunk_size):
+            chunk = list(query_ids[start:start + chunk_size])
+            queries = self.collection.get(ids=[str(qid) for qid in chunk], include=['embeddings'])
+            # chroma omits missing ids and does not preserve request order, so key by returned id
+            embeddings = dict(zip(queries['ids'], queries['embeddings']))
+            found = [roi_id for roi_id in chunk if embeddings.get(str(roi_id)) is not None]
+            if not found:
+                continue
+            # one query for the chunk, chroma answers each embedding in order
+            knn = self.collection.query(query_embeddings=[embeddings[str(roi_id)] for roi_id in found],
+                                        n_results=k + 1)
+            results.update({roi_id: ([int(x) for x in ids], distances)
+                            for roi_id, ids, distances in zip(found, knn['ids'], knn['distances'])})
+        return results
 
     def calculate_similarity(self, query_id, match_id):
         results1 = self.collection.get(ids=[str(query_id)], include=["embeddings"])
