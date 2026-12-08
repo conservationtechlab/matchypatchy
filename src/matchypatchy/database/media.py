@@ -395,7 +395,7 @@ def save_edits(mpDB, edits, individual_of, media_only=False):
             replace_dict['reviewed'] = 0 if edit.new_value is None or pd.isna(edit.new_value) else 1
             assigned_iids[rid] = edit.new_value
         # roi columns; individual_id and viewpoint may be cleared (Unknown / None)
-        updates.setdefault(table, {}).setdefault(row_id, {}).update(replace)
+        updates.setdefault(table, {}).setdefault(row_id, {}).update(replace_dict)
         edits_of.setdefault(table, {}).setdefault(row_id, []).append(edit)
 
     failed = set()
