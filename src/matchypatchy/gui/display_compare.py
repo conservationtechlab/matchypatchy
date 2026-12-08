@@ -97,9 +97,20 @@ class DisplayCompare(UsesProject, QWidget):
         self.filterbar.no_roi_visible(False)
 
         first_layer.addWidget(self.filterbar)
+        # where matches come from; no region chosen means the whole database
+        self.matchbar = FilterBar(self, 100, label="Match against:", survey_after_region=True)
+        self.matchbar.station_visible(False)
+        self.matchbar.viewpoint_visible(False)
+        self.matchbar.individual_visible(False)
+        self.matchbar.unidentified_visible(False)
+        self.matchbar.favorites_visible(False)
+        self.matchbar.no_roi_visible(False)
+        self.matchbar.setToolTip("Queries come from the filter, their matches from this region or survey")
+        first_layer.addWidget(self.matchbar)
         # get initial filters
         self.filters = self.filterbar.get_filters()
         self.valid_stations = self.filterbar.get_valid_stations()
+        self.match_stations = self.matchbar.get_valid_stations()
 
         button_filter = QPushButton("Apply Filters")
         button_filter.clicked.connect(self.filter_neighbors)
@@ -390,8 +401,9 @@ class DisplayCompare(UsesProject, QWidget):
         self.button_match_favorites.setVisible(True)
         self.button_match_favorites.setChecked(False)
         self.button_match_favorites.setStyleSheet("")
-        # hide individual filter
+        # hide individual filter, show the match scope only KNN matching uses
         self.filterbar.individual_visible(False)
+        self.matchbar.setVisible(True)
         self.show_alert("Initializing...")
         self.set_progress_max(0)
         # Delay the heavy work so popup can render
@@ -429,7 +441,7 @@ class DisplayCompare(UsesProject, QWidget):
             return
 
         # Store the filter; it's applied after cache load / neighbor calculation
-        self.QueryContainer.set_filter(self.filters, self.valid_stations)
+        self.QueryContainer.set_filter(self.filters, self.valid_stations, self.match_stations)
         self._cache_or_calculate_neighbors()
 
     def _teardown_query_container(self):
@@ -514,6 +526,7 @@ class DisplayCompare(UsesProject, QWidget):
             self._teardown_query_container()
             self.QueryContainer = QC_QueryContainer(self)
             self.filterbar.individual_visible(True)
+            self.matchbar.setVisible(False)
             self.QueryContainer.load_data()
             filtered = self.QueryContainer.filter(filter_dict=self.filters, valid_stations=self.valid_stations)
             # no match thread, have to check success manually
@@ -533,6 +546,7 @@ class DisplayCompare(UsesProject, QWidget):
         self.compare_type = 'manual'
         self.button_match_favorites.setVisible(False)  # hide favorite toggle
         self.filterbar.individual_visible(False)
+        self.matchbar.setVisible(False)
         self._teardown_query_container()
         self.QueryContainer = ManualQueryContainer(self, selected_ids=selected_ids)  # re-establish object
         emb_exist = self.QueryContainer.load_data()
@@ -564,13 +578,16 @@ class DisplayCompare(UsesProject, QWidget):
     def refresh_filters(self):
         """Clear and re-apply filters from filterbar"""
         self.filterbar.refresh_filters()
+        self.matchbar.refresh_filters()
         self.filters = self.filterbar.get_filters()
         self.valid_stations = self.filterbar.get_valid_stations()
+        self.match_stations = self.matchbar.get_valid_stations()
 
     def filter_neighbors(self):
-        """Apply filters from filterbar to current neighbor dict"""
+        """Apply filters from filterbar and the match scope from matchbar to current neighbor dict"""
         self.filters = self.filterbar.get_filters()
         self.valid_stations = self.filterbar.get_valid_stations()
+        self.match_stations = self.matchbar.get_valid_stations()
 
         if self.compare_type == 'qc':
             self.compare_by_individual()
