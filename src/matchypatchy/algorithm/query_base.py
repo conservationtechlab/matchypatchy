@@ -294,6 +294,10 @@ class QueryContainer(BaseQueryContainer):
         self.threshold = parent.threshold
         self.filter_dict = {}
         self.valid_stations = None
+        # match scope's stations, None matches within the query filter; filter() sets the id sets
+        self.match_stations = None
+        self.query_station_ids = None
+        self.match_station_ids = None
         self.VIEWPOINT_DICT = load_model('VIEWPOINTS')
 
         self.match_thread = None
@@ -357,10 +361,18 @@ class QueryContainer(BaseQueryContainer):
         return not (self.data_raw["emb"] == 0).all()
 
     # STEP 2: Store filter state (applied later in finalize)
-    def set_filter(self, filter_dict, valid_stations):
-        """Remember the filter; it is applied after cache load / neighbor calculation."""
+    def set_filter(self, filter_dict, valid_stations, match_stations=None):
+        """
+        Remember the filter; it is applied after cache load / neighbor calculation.
+
+        filter_dict and valid_stations choose the queries. match_stations ({id: name},
+        from the compare view's Match against bar) chooses where their matches come
+        from, so a new survey's queries can match the whole database or a region;
+        None keeps matches within the query filter, as QC and manual compare do.
+        """
         self.filter_dict = filter_dict
         self.valid_stations = valid_stations
+        self.match_stations = match_stations
 
     # STEP 3: Compute neighbors on UNFILTERED data
     def calculate_neighbors(self):
@@ -485,6 +497,7 @@ class QueryContainer(BaseQueryContainer):
         if filter_dict is None or valid_stations is None:
             # return full data
             self.data = self.data_raw.copy()
+            self.query_station_ids = self.match_station_ids = None
         else:
             station_ids = self._get_valid_stations(filter_dict, valid_stations)
 
@@ -493,10 +506,14 @@ class QueryContainer(BaseQueryContainer):
                 logger.info("No valid stations found, resulting in empty data.")
                 return False
             else:
-                # Single vectorized filter; copy so later .loc writes don't hit a view
-                self.data = self.data_raw[self.data_raw['station_id'].isin(station_ids)].copy()
+                # keep the queries' and the match scope's rows; _restrict_to_data splits them
+                self.query_station_ids = station_ids
+                self.match_station_ids = station_ids if self.match_stations is None else set(self.match_stations)
+                # copy so later .loc writes don't hit a view
+                self.data = self.data_raw[self.data_raw['station_id'].isin(station_ids | self.match_station_ids)].copy()
 
-        if self.data.empty:
+        if self.data.empty or (self.query_station_ids is not None
+                               and not self.data['station_id'].isin(self.query_station_ids).any()):
             logger.info("Filter removed all data.")
             return False
 
@@ -882,17 +899,24 @@ class QueryContainer(BaseQueryContainer):
     def _restrict_to_data(self, serialized, strict):
         """
         Narrow raw KNN results to the currently filtered self.data.
+        Queries come from the query filter's stations and matches from the match
+        scope's (filter() keeps both in self.data); None for either means all of it.
         Returns list of MatchObjects, or None if strict and the cache ran out of headroom.
         """
-        keep = set(self.data.index)  # roi ids are the index
+        # roi ids are the index
+        stations = self.data['station_id']
+        queries = set(self.data.index if self.query_station_ids is None
+                      else self.data.index[stations.isin(self.query_station_ids)])
+        matches = set(self.data.index if self.match_station_ids is None
+                      else self.data.index[stations.isin(self.match_station_ids)])
         seq_ids = self.data['sequence_id'].to_dict()
         out = []
         for s in serialized:
-            q_rids = [r for r in s['og_ranked_query_rids'] if r in keep]
+            q_rids = [r for r in s['og_ranked_query_rids'] if r in queries]
             if not q_rids:
                 continue  # whole sequence filtered out
 
-            neighbors = [(rid, d) for rid, d in s['neighbors'] if rid in keep]
+            neighbors = [(rid, d) for rid, d in s['neighbors'] if rid in matches]
             candidates = self._nearest_candidates(neighbors, seq_ids)
             if strict and s['truncated'] and len(candidates) < self.k:
                 return None  # cache was cut off, recompute

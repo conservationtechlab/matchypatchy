@@ -16,18 +16,22 @@ class FilterBar(UsesProject, QWidget):
     """
     Filter bar widget for selecting filters in MatchyPatchy GUI
     Default combobox size is 200px, can be adjusted via size parameter.
+    label replaces "Filter:". survey_after_region keeps the survey box off until a
+    region is chosen, for the compare view's Match against bar, which matches at
+    least within a region and narrows to one of its surveys.
     """
-    def __init__(self, parent, size=200):
+    def __init__(self, parent, size=200, label="Filter:", survey_after_region=False):
         super().__init__(parent)
         self.project = parent.project
         self.size = size
+        self.survey_after_region = survey_after_region
         self.filters = {}
         self.valid_stations = dict(station_names(self.mpDB))
         self.valid_surveys = dict(survey_names(self.mpDB))
 
         layout = QHBoxLayout()
         # Filter label
-        layout.addWidget(QLabel("Filter:"), 0, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(QLabel(label), 0, alignment=Qt.AlignmentFlag.AlignLeft)
 
         # Region
         self.region_list_ordered = [(0, 'Region')]
@@ -38,6 +42,7 @@ class FilterBar(UsesProject, QWidget):
         self.survey_list_ordered = [(0, 'Survey')]
         self.survey_select = FilterBox(self.survey_list_ordered, self.size)
         self.survey_select.currentIndexChanged.connect(self.select_survey)
+        self.survey_select.setEnabled(not survey_after_region)
         layout.addWidget(self.survey_select, alignment=Qt.AlignmentFlag.AlignLeft)
         # Station
         self.station_list_ordered = [(0, 'Station')]
@@ -107,6 +112,7 @@ class FilterBar(UsesProject, QWidget):
         self.valid_surveys = dict(survey_names(self.mpDB, region_id=region_id or None))
         self.survey_list_ordered = [(0, 'Survey')] + list(self.valid_surveys.items())
         self._fill(self.survey_select, self.survey_list_ordered, survey_id)
+        self.survey_select.setEnabled(not self.survey_after_region or region_id > 0)
         survey_id = self._chosen_id(self.survey_select, self.survey_list_ordered)
         if survey_id:
             survey_ids = [survey_id]
@@ -163,6 +169,7 @@ class FilterBar(UsesProject, QWidget):
         self.survey_select.clear()
         self.survey_list_ordered = [(0, 'Survey')] + survey_names(self.mpDB)
         self.survey_select.addItems([el[1] for el in self.survey_list_ordered])
+        self.survey_select.setEnabled(not self.survey_after_region)
 
         # filter stations based on all surveys
         self.filter_stations()
@@ -241,6 +248,7 @@ class FilterBar(UsesProject, QWidget):
         """Handle selection of a region from the region combobox."""
         self.filters['active_region'] = self.region_list_ordered[self.region_select.currentIndex()]
         self.filter_surveys()
+        self.survey_select.setEnabled(not self.survey_after_region or self.region_select.currentIndex() > 0)
         self.filter_stations(survey_ids=list(self.valid_surveys.items()))
 
     def select_survey(self):
@@ -362,6 +370,10 @@ class FilterBar(UsesProject, QWidget):
     def get_valid_stations(self):
         """Return the currently valid stations based on the active survey(s)"""
         return self.valid_stations
+
+    def station_visible(self, visible: bool):
+        """Set station combobox visibility"""
+        self.station_select.setVisible(visible)
 
     def viewpoint_visible(self, visible: bool):
         """Set viewpoint combobox visibility"""
