@@ -326,8 +326,6 @@ class DisplayCompare(UsesProject, QWidget):
             self.alert_box = AlertPopup(self, prompt, progressbar=True, cancel_only=False)
         self.alert_box.update_prompt(prompt)
         if not self.alert_box.isVisible():
-            self.alert_box.adjustSize()
-            self.alert_box.move(self.window().geometry().center() - self.alert_box.rect().center())
             self.alert_box.show()
 
     def update_prompt(self, prompt):
