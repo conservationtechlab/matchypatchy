@@ -21,7 +21,7 @@ MODELS_YML_URL = "https://sandiegozoo.app.box.com/shared/static/8o59iqmvjfic9btu
 # the models.yml layout this release reads; a file with another SCHEMA is never used
 SCHEMA = 1
 
-DEV = True
+DEV = False
 
 def user_data_dir():
     """Return the user data directory for storing models.yml."""
