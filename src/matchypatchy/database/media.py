@@ -368,11 +368,35 @@ def save_edits(mpDB, edits, individual_of, media_only=False):
     # table -> {row id: {column: value}}, and the edits behind each row
     updates, edits_of = {}, {}
     for edit in edits:
-        target = _save_edit(edit, individual_of, assigned_iids, media_only)
-        if target is not None:
-            table, row_id, replace = target
-            updates.setdefault(table, {}).setdefault(row_id, {}).update(replace)
-            edits_of.setdefault(table, {}).setdefault(row_id, []).append(edit)
+        rid = int(edit.rid)
+        replace_dict = {edit.reference: edit.new_value}
+        # default to roi table, but media edits go to media table, 
+        # and sex edits go to individual table
+        table = "roi"
+        row_id = int(edit.rid)
+        
+        # rows without a roi id (eg. the full video row) have nothing to update
+        if edit.rid is None or pd.isna(edit.rid):
+            continue
+
+        # media edits go to media table
+        if media_only or edit.reference in MEDIA_COLUMNS:
+            table = "media"
+            row_id = int(edit.mid)
+        # sex edits go to individual table, targeting the individual of the roi
+        if edit.reference == 'sex':
+            table = "individual"
+            iid = assigned_iids[rid] if rid in assigned_iids else individual_of(rid)
+            if iid is None or pd.isna(iid):
+                continue  # no individual to update
+            row_id = int(iid)
+        # naming a roi reviews it, Unknown unreviews it, same as assign_individual/clear_individual
+        if edit.reference == 'individual_id':
+            replace_dict['reviewed'] = 0 if edit.new_value is None or pd.isna(edit.new_value) else 1
+            assigned_iids[rid] = edit.new_value
+        # roi columns; individual_id and viewpoint may be cleared (Unknown / None)
+        updates.setdefault(table, {}).setdefault(row_id, {}).update(replace)
+        edits_of.setdefault(table, {}).setdefault(row_id, []).append(edit)
 
     failed = set()
     for table, rows in updates.items():
@@ -383,33 +407,6 @@ def save_edits(mpDB, edits, individual_of, media_only=False):
                 failed.update(id(edit) for edit in edits_of[table][row_id])
     # in the order they were made
     return [edit for edit in edits if id(edit) in failed]
-
-
-def _save_edit(edit, individual_of, assigned_iids, media_only):
-    """
-    The (table, row id, {column: value}) one EditObject writes, None if it has nothing to write
-
-    Called only by save_edits, which keeps assigned_iids across the edits of one
-    save and writes the results as one batch per table.
-    """
-    replace_dict = {edit.reference: edit.new_value}
-    if media_only or edit.reference in MEDIA_COLUMNS:
-        return "media", int(edit.mid), replace_dict
-    # rows without a roi id (eg. the full video row) have nothing to update
-    if edit.rid is None or pd.isna(edit.rid):
-        return None
-    rid = int(edit.rid)
-    if edit.reference == 'sex':
-        iid = assigned_iids[rid] if rid in assigned_iids else individual_of(rid)
-        if iid is None or pd.isna(iid):
-            return None  # no individual to update
-        return "individual", int(iid), replace_dict
-    # naming a roi reviews it, Unknown unreviews it, same as assign_individual/clear_individual
-    if edit.reference == 'individual_id':
-        replace_dict['reviewed'] = 0 if edit.new_value is None or pd.isna(edit.new_value) else 1
-        assigned_iids[rid] = edit.new_value
-    # roi columns; individual_id and viewpoint may be cleared (Unknown / None)
-    return "roi", rid, replace_dict
 
 
 # MATCHING =====================================================================
