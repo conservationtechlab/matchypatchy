@@ -788,6 +788,27 @@ class TestFilterBarStations:
         FilterBar.filter_stations(bar)
         assert bar.valid_stations == {1: "S1", 2: "S2"}
 
+    @pytest.mark.parametrize("region_index, enabled", [(0, False), (1, True)])
+    def test_match_bar_offers_survey_after_region(self, region_index, enabled):
+        from matchypatchy.gui.widgets.widget_filterbar import FilterBar
+        bar = self._bar()
+        bar.survey_after_region = True
+        bar.region_list_ordered = [(0, "Region"), (3, "R")]
+        bar.valid_surveys = {}
+        bar.region_select.currentIndex.return_value = region_index
+        FilterBar.select_region(bar)
+        bar.survey_select.setEnabled.assert_called_once_with(enabled)
+
+    def test_filter_bar_survey_always_on(self):
+        from matchypatchy.gui.widgets.widget_filterbar import FilterBar
+        bar = self._bar()
+        bar.survey_after_region = False
+        bar.region_list_ordered = [(0, "Region")]
+        bar.valid_surveys = {}
+        bar.region_select.currentIndex.return_value = 0
+        FilterBar.select_region(bar)
+        bar.survey_select.setEnabled.assert_called_once_with(True)
+
 
 class TestThresholdInput:
     @pytest.mark.parametrize("text", ["", ".", "-", "abc"])
@@ -1319,6 +1340,7 @@ class _Combo:
     """Just enough of a QComboBox to check which item is chosen"""
     def __init__(self, items=(), index=0):
         self.items, self.index = list(items), index
+        self.enabled = True
 
     def clear(self):
         self.items, self.index = [], -1
@@ -1339,6 +1361,9 @@ class _Combo:
 
     def blockSignals(self, blocked):
         pass
+
+    def setEnabled(self, enabled):
+        self.enabled = enabled
 
 
 class TestHomeSurveyList:
@@ -1395,6 +1420,7 @@ class TestFilterBarListsWritten:
         from matchypatchy.gui.widgets.widget_filterbar import FilterBar
         bar = MagicMock()
         bar.mpDB = db
+        bar.survey_after_region = False
         bar._chosen_id = FilterBar._chosen_id
         bar._fill = FilterBar._fill
         bar._station_items = lambda: FilterBar._station_items(bar)
@@ -1432,6 +1458,22 @@ class TestFilterBarListsWritten:
         assert bar.station_select.currentText() == "St"
         # stations listed for the chosen survey only
         assert bar.station_select.items == ["Station", "St", "St2"]
+
+    def test_match_bar_survey_off_when_its_region_is_deleted(self, tmp_db):
+        """The Match against bar offers a survey only once a region is chosen"""
+        from matchypatchy.gui.widgets.widget_filterbar import FilterBar
+        db, _ = tmp_db
+        region = db.add_region("R", None)
+        bar = self._bar(db)
+        bar.survey_after_region = True
+        self._choose(bar.region_select, bar.region_list_ordered, region)
+        FilterBar.lists_written(bar, "region")
+        assert bar.survey_select.enabled
+
+        db.delete("region", "id=?", (region,))
+        FilterBar.lists_written(bar, "region")
+        assert bar.region_select.currentText() == "Region"
+        assert not bar.survey_select.enabled
 
     def test_repeated_station_names_labelled_with_survey(self, tmp_db):
         from matchypatchy.gui.widgets.widget_filterbar import FilterBar

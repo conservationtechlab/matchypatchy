@@ -224,6 +224,11 @@ class TestSetFilter:
         qc.set_filter(fd, vs)
         assert qc.filter_dict is fd
         assert qc.valid_stations is vs
+        assert qc.match_stations is None
+
+    def test_stores_match_stations(self, qc):
+        qc.set_filter(_filter_dict(station=1), {1: "A"}, {1: "A", 2: "B"})
+        assert qc.match_stations == {1: "A", 2: "B"}
 
 
 # ---------------------------------------------------------------------------
@@ -275,6 +280,22 @@ class TestQueryContainerFilter:
         qc_raw.filter(_filter_dict(station=1), {1: "A"})
         assert qc_raw.sequences == {"seq": [1]}
         assert mock_db_roi.sequence_roi_dict.call_args.args[0] is qc_raw.data
+
+    def test_match_scope_keeps_its_rows_too(self, qc_raw):
+        qc_raw.match_stations = {2: "B"}
+        assert qc_raw.filter(_filter_dict(station=1), {1: "A"}) is True
+        assert len(qc_raw.data) == 4
+        assert qc_raw.query_station_ids == {1}
+        assert qc_raw.match_station_ids == {2}
+
+    def test_no_match_scope_matches_within_filter(self, qc_raw):
+        qc_raw.filter(_filter_dict(station=1), {1: "A"})
+        assert qc_raw.match_station_ids == {1}
+
+    def test_false_when_only_match_scope_has_rows(self, qc_raw):
+        """Nothing to query, even though the match scope has data"""
+        qc_raw.match_stations = {1: "A", 2: "B"}
+        assert qc_raw.filter(_filter_dict(station=99), {99: "Ghost"}) is False
 
     def test_build_seq_indices(self, qc_raw):
         qc_raw._build_seq_indices()
@@ -373,6 +394,40 @@ class TestCalculateNeighbors:
 # ---------------------------------------------------------------------------
 # Query navigation
 # ---------------------------------------------------------------------------
+
+class TestMatchSameSide:
+    """With Any selected, the query shows the roi of the match's side when its sequence has one"""
+    @pytest.fixture(autouse=True)
+    def _setup(self, qc):
+        self.qc = qc
+        # query sequence: 10 left, 11 right; matches: 12 right, 13 left, 14 unknown
+        qc.data = pd.DataFrame({"viewpoint": [0, 1, 1, 0, None]}, index=pd.Index([10, 11, 12, 13, 14], name="id"))
+        mo = MagicMock()
+        mo.get_ranked_query_rids.return_value = [10, 11]
+        mo.get_ranked_matches.return_value = [(12, 0.1), (13, 0.2), (14, 0.3)]
+        qc.ranked_sequences, qc.n_queries = [mo], 1
+
+    def test_first_match_right_shows_right_query(self):
+        self.qc.set_query(0)
+        assert self.qc.current_match_rid == 12
+        assert self.qc.current_query_rid == 11
+        assert self.qc.current_query_sn == 1
+
+    def test_next_match_left_moves_query_back(self):
+        self.qc.set_query(0)
+        self.qc.set_match(1)
+        assert self.qc.current_query_rid == 10
+
+    def test_unknown_match_side_keeps_query(self):
+        self.qc.set_query(0)
+        self.qc.set_match(2)
+        assert self.qc.current_query_rid == 11
+
+    def test_query_without_that_side_keeps_query(self):
+        self.qc.data.loc[11, "viewpoint"] = 0
+        self.qc.set_query(0)
+        assert self.qc.current_query_rid == 10
+
 
 class TestQueryNavigation:
     @pytest.fixture(autouse=True)
@@ -805,6 +860,26 @@ class TestRestrictToData:
         raw = [_raw(1, [10], [(11, 0.1), (12, 0.2), (13, 0.3)], truncated=True)]
         out = self.qc._restrict_to_data(raw, strict=False)
         assert out[0].filtered_neighbors == [(11, 0.1)]
+
+    def test_queries_from_filter_matches_from_scope(self):
+        """Station 1's queries match station 2 only, not each other"""
+        self.qc.query_station_ids, self.qc.match_station_ids = {1}, {2}
+        out = self.qc._restrict_to_data([_raw(1, [10, 11], [(11, 0.05), (12, 0.1), (13, 0.3)]),
+                                         _raw(3, [13], [(10, 0.2)])], strict=False)
+        assert len(out) == 1
+        assert out[0].og_ranked_query_rids == [10, 11]
+        assert out[0].filtered_neighbors == [(12, 0.1), (13, 0.3)]
+
+    def test_match_scope_wider_than_filter(self):
+        self.qc.query_station_ids, self.qc.match_station_ids = {2}, {1, 2}
+        mo = self.qc._restrict_to_data([_raw(3, [13], [(10, 0.2), (12, 0.4)])], strict=False)[0]
+        assert mo.filtered_neighbors == [(10, 0.2), (12, 0.4)]
+        assert list(mo.match_data["id"]) == [10, 12]
+
+    def test_strict_headroom_counts_match_scope(self):
+        self.qc.query_station_ids, self.qc.match_station_ids = {1}, {2}
+        raw = [_raw(1, [10], [(11, 0.1), (12, 0.2), (13, 0.3)], truncated=True)]
+        assert self.qc._restrict_to_data(raw, strict=True) is None
 
     def test_json_lists_become_tuples(self):
         """Cache round-trips tuples as lists; output must be tuples again."""

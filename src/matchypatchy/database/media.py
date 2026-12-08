@@ -357,42 +357,50 @@ def save_edits(mpDB, edits, individual_of, media_only=False):
     edit changes the individual of its roi, using an individual_id edit earlier
     in the same save when there is one. media_only (the media view) saves
     every edit to the media, by mid.
+
+    The edits are written as one batch_edit per table, a later edit of the same
+    field winning as it would one by one: committing each edit took over five
+    minutes for 20k edits. A table whose batch fails is written row by row, so
+    only the edits that can't be saved are returned.
     """
-    failed = []
     # individual_id edits applied so far, so a later sex edit targets the new individual
     assigned_iids = {}
+    # table -> {row id: {column: value}}, and the edits behind each row
+    updates, edits_of = {}, {}
     for edit in edits:
-        if not _save_edit(mpDB, edit, individual_of, assigned_iids, media_only):
-            failed.append(edit)
-    return failed
+        replace_dict = {edit.reference: edit.new_value}
+        # media edits go to the media table by media id; media view rows have no roi id
+        if media_only or edit.reference in MEDIA_COLUMNS:
+            table, row_id = "media", int(edit.mid)
+        # rows without a roi id (eg. the full video row) have nothing else to update
+        elif edit.rid is None or pd.isna(edit.rid):
+            continue
+        # sex edits go to individual table, targeting the individual of the roi
+        elif edit.reference == 'sex':
+            rid = int(edit.rid)
+            iid = assigned_iids[rid] if rid in assigned_iids else individual_of(rid)
+            if iid is None or pd.isna(iid):
+                continue  # no individual to update
+            table, row_id = "individual", int(iid)
+        # roi columns; individual_id and viewpoint may be cleared (Unknown / None)
+        else:
+            table, row_id = "roi", int(edit.rid)
+            # naming a roi reviews it, Unknown unreviews it, same as assign_individual/clear_individual
+            if edit.reference == 'individual_id':
+                replace_dict['reviewed'] = 0 if edit.new_value is None or pd.isna(edit.new_value) else 1
+                assigned_iids[row_id] = edit.new_value
+        updates.setdefault(table, {}).setdefault(row_id, {}).update(replace_dict)
+        edits_of.setdefault(table, {}).setdefault(row_id, []).append(edit)
 
-
-def _save_edit(mpDB, edit, individual_of, assigned_iids, media_only):
-    """
-    Write one EditObject, return False if it failed
-
-    Called only by save_edits, which keeps assigned_iids across the edits of one save.
-    """
-    replace_dict = {edit.reference: edit.new_value}
-    if media_only or edit.reference in MEDIA_COLUMNS:
-        return mpDB.edit_row("media", int(edit.mid), replace_dict, allow_none=True)
-    # rows without a roi id (eg. the full video row) have nothing to update
-    if edit.rid is None or pd.isna(edit.rid):
-        return True
-    rid = int(edit.rid)
-    if edit.reference == 'sex':
-        iid = assigned_iids[rid] if rid in assigned_iids else individual_of(rid)
-        if iid is None or pd.isna(iid):
-            return True  # no individual to update
-        return mpDB.edit_row("individual", int(iid), replace_dict, allow_none=True)
-    # naming a roi reviews it, Unknown unreviews it, same as assign_individual/clear_individual
-    if edit.reference == 'individual_id':
-        replace_dict['reviewed'] = 0 if edit.new_value is None or pd.isna(edit.new_value) else 1
-    # roi columns; individual_id and viewpoint may be cleared (Unknown / None)
-    saved = mpDB.edit_row("roi", rid, replace_dict, allow_none=True)
-    if saved and edit.reference == 'individual_id':
-        assigned_iids[rid] = edit.new_value
-    return saved
+    failed = set()
+    for table, rows in updates.items():
+        if mpDB.batch_edit(table, rows, allow_none=True):
+            continue
+        for row_id, replace in rows.items():
+            if not mpDB.edit_row(table, row_id, replace, allow_none=True):
+                failed.update(id(edit) for edit in edits_of[table][row_id])
+    # in the order they were made
+    return [edit for edit in edits if id(edit) in failed]
 
 
 # MATCHING =====================================================================
