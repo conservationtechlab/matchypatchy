@@ -368,33 +368,27 @@ def save_edits(mpDB, edits, individual_of, media_only=False):
     # table -> {row id: {column: value}}, and the edits behind each row
     updates, edits_of = {}, {}
     for edit in edits:
-        rid = int(edit.rid)
         replace_dict = {edit.reference: edit.new_value}
-        # default to roi table, but media edits go to media table, 
-        # and sex edits go to individual table
-        table = "roi"
-        row_id = int(edit.rid)
-        
-        # rows without a roi id (eg. the full video row) have nothing to update
-        if edit.rid is None or pd.isna(edit.rid):
-            continue
-
-        # media edits go to media table
+        # media edits go to the media table by media id; media view rows have no roi id
         if media_only or edit.reference in MEDIA_COLUMNS:
-            table = "media"
-            row_id = int(edit.mid)
+            table, row_id = "media", int(edit.mid)
+        # rows without a roi id (eg. the full video row) have nothing else to update
+        elif edit.rid is None or pd.isna(edit.rid):
+            continue
         # sex edits go to individual table, targeting the individual of the roi
-        if edit.reference == 'sex':
-            table = "individual"
+        elif edit.reference == 'sex':
+            rid = int(edit.rid)
             iid = assigned_iids[rid] if rid in assigned_iids else individual_of(rid)
             if iid is None or pd.isna(iid):
                 continue  # no individual to update
-            row_id = int(iid)
-        # naming a roi reviews it, Unknown unreviews it, same as assign_individual/clear_individual
-        if edit.reference == 'individual_id':
-            replace_dict['reviewed'] = 0 if edit.new_value is None or pd.isna(edit.new_value) else 1
-            assigned_iids[rid] = edit.new_value
+            table, row_id = "individual", int(iid)
         # roi columns; individual_id and viewpoint may be cleared (Unknown / None)
+        else:
+            table, row_id = "roi", int(edit.rid)
+            # naming a roi reviews it, Unknown unreviews it, same as assign_individual/clear_individual
+            if edit.reference == 'individual_id':
+                replace_dict['reviewed'] = 0 if edit.new_value is None or pd.isna(edit.new_value) else 1
+                assigned_iids[row_id] = edit.new_value
         updates.setdefault(table, {}).setdefault(row_id, {}).update(replace_dict)
         edits_of.setdefault(table, {}).setdefault(row_id, []).append(edit)
 
