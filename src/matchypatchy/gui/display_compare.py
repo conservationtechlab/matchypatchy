@@ -714,7 +714,13 @@ class DisplayCompare(UsesProject, QWidget):
         """Load nth match within the current match queue"""
         if not self.has_query():
             return
+        query_rid = self.QueryContainer.current_query_rid
         self.QueryContainer.set_match(n)
+        # the query moves to the match's side (QueryContainer.set_match) when its sequence has it
+        if self.QueryContainer.current_query_rid != query_rid:
+            self.query_image_bar.reset()
+            self.sequence_selector.set_current_number(self.QueryContainer.current_query_sn)
+            self.load_query()
         self.match_image_bar.reset()
         self.match_selector.set_total(len(self.QueryContainer.current_match_rois))
         self.match_selector.set_current_number(self.QueryContainer.current_match)

@@ -557,13 +557,28 @@ class QueryContainer(BaseQueryContainer):
         self.set_match(0)
 
     def set_match(self, n):
-        """Set the current match index and id"""
+        """
+        Set the current match index and id, and show the query roi of the match's side
+
+        Query rois are ordered by the sides found in any match, so with Any selected
+        a left query roi could face a right-only match sequence. When the query
+        sequence has a roi of the match roi's viewpoint, the query moves to its
+        first one; with Left or Right selected both sides already agree.
+        """
         if not self.current_match_rois:
             return
 
         n = n % len(self.current_match_rois)
         self.current_match = n
         self.current_match_rid = self.current_match_rois[self.current_match]
+
+        side = self._get_roi_field(self.current_match_rid, 'viewpoint')
+        if side is None or pd.isna(side) or self._get_roi_field(self.current_query_rid, 'viewpoint') == side:
+            return
+        same_side = [i for i, rid in enumerate(self.current_query_rois)
+                     if self._get_roi_field(rid, 'viewpoint') == side]
+        if same_side:
+            self.set_within_query_sequence(same_side[0])
 
     def get_query_sequence_id(self):
         """Get current query sequence ID from its match object"""
