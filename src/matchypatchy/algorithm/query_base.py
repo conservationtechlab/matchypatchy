@@ -573,8 +573,11 @@ class QueryContainer(BaseQueryContainer):
         self.current_match_rid = self.current_match_rois[self.current_match]
 
         side = self._get_roi_field(self.current_match_rid, 'viewpoint')
+        # If the match's viewpoint is None or NaN, 
+        # or if the query already matches the match's viewpoint, do nothing
         if side is None or pd.isna(side) or self._get_roi_field(self.current_query_rid, 'viewpoint') == side:
             return
+        # If the match's viewpoint is different, find a query roi with the same viewpoint
         same_side = [i for i, rid in enumerate(self.current_query_rois)
                      if self._get_roi_field(rid, 'viewpoint') == side]
         if same_side:
