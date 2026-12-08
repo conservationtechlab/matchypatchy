@@ -531,7 +531,11 @@ class QueryContainer(BaseQueryContainer):
 
     def _build_seq_indices(self):
         """Build sequence indices for fast lookups"""
-        self._seq_index = self.data_raw.reset_index().groupby('sequence_id')['id'].apply(list).to_dict()
+        self._seq_index = {}
+        for rid, seq in zip(self.data_raw.index, self.data_raw['sequence_id']):
+            # if the sequence is NaN, store the roi itself as a single-roi sequence
+            if not pd.isna(seq):
+                self._seq_index.setdefault(seq, []).append(rid)
 
     # QUERY NAVIGATION ---------------------------------------------------------
     def set_query(self, n):
@@ -910,6 +914,8 @@ class QueryContainer(BaseQueryContainer):
         matches = set(self.data.index if self.match_station_ids is None
                       else self.data.index[stations.isin(self.match_station_ids)])
         seq_ids = self.data['sequence_id'].to_dict()
+        # MatchObject reads only id and viewpoint; slicing self.data per sequence made this take ~20s on 28k rois
+        viewpoints = self.data['viewpoint'].to_dict()
         out = []
         for s in serialized:
             q_rids = [r for r in s['og_ranked_query_rids'] if r in queries]
@@ -933,10 +939,11 @@ class QueryContainer(BaseQueryContainer):
             neighbor_ids = {rid for rid, _ in neighbors}
             ranked_matches = [tuple(m) for m in s['og_ranked_matches'] if m[0] in neighbor_ids]
 
+            match_ids = [rid for rid, _ in neighbors]
             mo = MatchObject(query_sequence_id=s['sequence_id'],
                              filtered_neighbors=neighbors,
-                             query_data=self.data.loc[q_rids].reset_index(),
-                             match_data=self.data.loc[[rid for rid, _ in neighbors]].reset_index())
+                             query_data=pd.DataFrame({'id': q_rids, 'viewpoint': [viewpoints[r] for r in q_rids]}),
+                             match_data=pd.DataFrame({'id': match_ids, 'viewpoint': [viewpoints[r] for r in match_ids]}))
             mo.og_ranked_query_rids = q_rids
             mo.og_ranked_matches = ranked_matches
             mo.ranked_query_rids = list(q_rids)
