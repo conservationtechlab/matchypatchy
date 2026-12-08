@@ -2,6 +2,7 @@
 QThread for Matching Embeddings
 
 """
+import pandas as pd
 from PyQt6.QtCore import QThread, pyqtSignal
 from matchypatchy.algorithm.match_object import MatchObject
 
@@ -30,8 +31,9 @@ class MatchEmbeddingThread(QThread):
         self.filter_dict = filter_dict
         self.valid_stations = valid_stations
 
-        # Pre-compute lookup dictionaries for fast filtering
+        # Pre-compute lookup dictionaries for fast filtering, and each roi's row to keep table order
         self.roi_id_map = self.rois.set_index('id').to_dict('index')
+        self.roi_position = {rid: i for i, rid in enumerate(self.rois['id'])}
         self.sequence_id_to_rois = {s: rois_list for s, rois_list in sequences.items()}
         self.ided_sequences = set(self.rois[~self.rois["individual_id"].isna()]["sequence_id"].unique())
         
@@ -67,12 +69,12 @@ class MatchEmbeddingThread(QThread):
                 filtered_neighbors = self.filter_valid(sequence_rois, all_neighbors)
 
                 if filtered_neighbors:
-                    # get data for query sequence and matched sequences
-                    query_data = self.rois[self.rois['id'].isin(sequence_rois)]
-                    match_data = self.rois[self.rois['id'].isin(filtered_neighbors.keys())]
+                    # query rois in table order; rank_sequences adds viewpoints and the match data
+                    query_data = pd.DataFrame({'id': sorted((r for r in sequence_rois if r in self.roi_id_map),
+                                                            key=self.roi_position.get)})
 
                     # create match object to store matches and data for each sequence, to be used in ranking and padding
-                    match_object = MatchObject(s, filtered_neighbors, query_data, match_data)
+                    match_object = MatchObject(s, filtered_neighbors, query_data, None)
                     self.match_object_list.append(match_object)
 
                 completed_percentage = round((100 * (i + 1) / self.n) - 1)
@@ -111,38 +113,25 @@ class MatchEmbeddingThread(QThread):
         """
         Filters neighbors by distance threshold and ensures they are not the same individual or sequence already
 
+        A neighbor is kept if any query roi allows it: a different individual and
+        sequence and the same viewpoint, each check passing when the query's is unknown.
+        Rois are looked up in roi_id_map; filtering the roi table instead cost a scan
+        of every roi per sequence. Returns {roi id: distance} in table order;
+        neighbors without a roi (an orphaned embedding) are dropped.
         """
-        roi_info = ['id', 'individual_id', 'sequence_id', 'viewpoint']
-
-        # Get the DataFrame of neighbors with their distances
-        neighbors_df = self.rois[self.rois['id'].isin(neighbors.keys())].copy()
-        neighbors_df['distance'] = neighbors_df['id'].map(neighbors)
-
-        # Vectorized lookup for query ROI data
-        sequence_rois_set = set(sequence_rois)
-        query_rois_data = self.rois[self.rois['id'].isin(sequence_rois_set)][roi_info].rename(columns={
-            'id': 'query_id',
-            'individual_id': 'query_individual_id',
-            'sequence_id': 'query_sequence_id',
-            'viewpoint': 'query_viewpoint'
-        })
-        
-        # Cross join only once, then filter
-        neighbors_df['key'] = 1
-        query_rois_data['key'] = 1
-        merged = neighbors_df.merge(query_rois_data, on='key', how='inner').drop('key', axis=1)
-        
-        # Apply filters
-        filtered = merged[
-            (merged["query_individual_id"].isna() | (merged["query_individual_id"] != merged["individual_id"])) &
-            (merged["query_sequence_id"].isna() | (merged["query_sequence_id"] != merged["sequence_id"])) &
-            (merged["query_viewpoint"].isna() | (merged["query_viewpoint"] == merged["viewpoint"])) &
-            (merged["distance"] < self.threshold) & 
-            (merged["distance"] > 0)
-        ]
-        # Return filtered neighbors as a dictionary of (ROI ID: distance)
-        neighbors = dict(zip(filtered["id"], filtered["distance"]))
-        return neighbors
+        queries = [self.roi_id_map[r] for r in sequence_rois if r in self.roi_id_map]
+        valid = {}
+        for rid in sorted((r for r in neighbors if r in self.roi_id_map), key=self.roi_position.get):
+            distance = neighbors[rid]
+            if not 0 < distance < self.threshold:
+                continue
+            roi = self.roi_id_map[rid]
+            if any((pd.isna(q['individual_id']) or q['individual_id'] != roi['individual_id'])
+                   and (pd.isna(q['sequence_id']) or q['sequence_id'] != roi['sequence_id'])
+                   and (pd.isna(q['viewpoint']) or q['viewpoint'] == roi['viewpoint'])
+                   for q in queries):
+                valid[rid] = distance
+        return valid
 
     # STEP 3: Batch ranking with single sort
     def rank(self):
@@ -156,7 +145,7 @@ class MatchEmbeddingThread(QThread):
     
         # Apply ranking to all matches at once
         for match_object in self.match_object_list:
-            match_object.rank_sequences(self.rois, self.sequences, favorite_rids_set, ided_rids_set)
+            match_object.rank_sequences(self.roi_id_map, self.sequences, favorite_rids_set, ided_rids_set)
             match_object.order_matches_by_viewpoint()
 
         # prioritize by number of matches and ided status

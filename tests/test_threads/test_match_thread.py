@@ -54,3 +54,39 @@ def test_match_without_a_sequence_stands_alone():
 
     assert len(pairs) == 1
     assert pairs[0].neighbors == [(2, 0.1)]
+
+
+def _valid(rows, query, neighbors, threshold=50):
+    """filter_valid for query rois against {roi id: distance}"""
+    thread = MatchEmbeddingThread(FakeDB({}), _rois(rows), {}, threshold=threshold)
+    return thread.filter_valid(query, neighbors)
+
+
+def test_filter_valid_drops_same_individual_and_sequence():
+    rows = [(1, 10, 7, None), (2, 20, 7, None), (3, 10, None, None), (4, 30, 8, None)]
+    assert _valid(rows, [1], {2: 0.1, 3: 0.1, 4: 0.1}) == {4: 0.1}
+
+
+def test_filter_valid_unknown_query_individual_allows_any():
+    rows = [(1, 10, None, None), (2, 20, 7, None)]
+    assert _valid(rows, [1], {2: 0.1}) == {2: 0.1}
+
+
+def test_filter_valid_needs_same_viewpoint_unless_query_unknown():
+    rows = [(1, 10, None, 0), (2, 20, None, 1), (3, 30, None, 0), (4, 40, None, None), (5, 50, None, None)]
+    assert _valid(rows, [1], {2: 0.1, 3: 0.1, 4: 0.1}) == {3: 0.1}
+    assert _valid(rows, [5], {2: 0.1, 3: 0.1}) == {2: 0.1, 3: 0.1}
+
+
+def test_filter_valid_any_query_roi_allows_a_neighbor():
+    """Roi 3 is the wrong side for query roi 1 but the right one for roi 2"""
+    rows = [(1, 10, None, 0), (2, 10, None, 1), (3, 20, None, 1)]
+    assert _valid(rows, [1, 2], {3: 0.1}) == {3: 0.1}
+
+
+def test_filter_valid_distance_threshold_and_table_order():
+    # threshold 50 on cosine: distance must be under 0.5 and above 0
+    rows = [(1, 10, None, None), (2, 20, None, None), (3, 30, None, None), (4, 40, None, None)]
+    result = _valid(rows, [1], {4: 0.2, 3: 0.6, 2: 0.0})
+    assert result == {4: 0.2}
+    assert list(_valid(rows, [1], {4: 0.2, 2: 0.3, 3: 0.1})) == [2, 3, 4]

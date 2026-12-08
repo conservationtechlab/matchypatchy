@@ -34,7 +34,7 @@ class MatchObject():
         """Get the ranked match tuples (roi_id, distance)"""
         return self.ranked_matches
 
-    def rank_sequences(self, rois, sequences, favorite_rids, ided_rids):
+    def rank_sequences(self, roi_info, sequences, favorite_rids, ided_rids):
         """
         Pad matches to whole sequences and rank the sequences: IDed first, then
         favorited, then nearest. Rois within a sequence keep their sequence order.
@@ -42,13 +42,15 @@ class MatchObject():
         Called by MatchEmbeddingThread.rank before order_matches_by_viewpoint.
         Ranks whole sequences rather than single rois so the sequence distance is
         its nearest roi and a favorite/IDed roi anywhere in the sequence lifts it.
+        roi_info is the thread's {roi id: row} roi_id_map: it runs once per match
+        object, and indexing or filtering the whole roi table each time made
+        ranking the slowest step of matching.
         """
-        seq_of = rois.set_index('id')['sequence_id']
         # candidate key -> (member rois in sequence order, nearest distance)
         candidates = {}
         for rid, distance in self.neighbors.items():
             # get the sequence ID for the current ROI
-            seq = seq_of.get(rid)
+            seq = roi_info[rid]['sequence_id']
             # a roi without a sequence (null sequence_id) stands alone
             key, members = (('roi', rid), [rid]) if pd.isna(seq) else (seq, sequences.get(seq) or [rid])
             # update the candidate with the current ROI and distance if it's lower than the existing candidate
@@ -61,8 +63,11 @@ class MatchObject():
                                        not any(r in favorite_rids for r in c[0]),
                                        c[1])) # distance
         self.neighbors = [(rid, distance) for members, distance in ranked for rid in members]
-        self.query_data = rois[rois['id'].isin(self.query_data['id'])][['id', 'viewpoint']]
-        self.match_data = rois[rois['id'].isin([x[0] for x in self.neighbors])][['id', 'viewpoint']]
+        # only id and viewpoint are read, by zip_viewpoint and order_matches_by_viewpoint
+        query_ids = list(self.query_data['id'])
+        match_ids = [rid for rid, _ in self.neighbors if rid in roi_info]
+        self.query_data = pd.DataFrame({'id': query_ids, 'viewpoint': [roi_info[r]['viewpoint'] for r in query_ids]})
+        self.match_data = pd.DataFrame({'id': match_ids, 'viewpoint': [roi_info[r]['viewpoint'] for r in match_ids]})
 
     def order_matches_by_viewpoint(self):
         """
