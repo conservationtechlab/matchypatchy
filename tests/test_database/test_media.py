@@ -335,6 +335,41 @@ class TestSaveEdits:
         bad_column = self._edit(1, 1, "not_a_column", 1)
         assert save_edits(db, [bad_column], individual_of=lambda r: None) == [bad_column]
 
+    def test_failed_edit_does_not_fail_the_rest_of_its_table(self, tmp_db):
+        """A bad column fails the roi batch; the good roi edits are still saved row by row"""
+        from matchypatchy.database.media import save_edits
+        db, _ = tmp_db
+        station = db.add_station("S", None, None, 1)
+        mid = db.add_media(db.add_upload("/a"), "x.jpg", "h", ".jpg", "2024-01-01 10:00:00", station)
+        good, bad = db.add_roi(mid, 0, 0.1, 0.1, 0.1, 0.1), db.add_roi(mid, 0, 0.2, 0.1, 0.1, 0.1)
+        bad_column = self._edit(bad, mid, "not_a_column", 1)
+        failed = save_edits(db, [self._edit(good, mid, "viewpoint", 1), bad_column], individual_of=lambda r: None)
+        assert failed == [bad_column]
+        assert db.select("roi", "id, viewpoint") == [(good, 1), (bad, None)]
+
+    def test_later_edit_of_a_field_wins(self, tmp_db):
+        from matchypatchy.database.media import save_edits
+        db, _ = tmp_db
+        station = db.add_station("S", None, None, 1)
+        mid = db.add_media(db.add_upload("/a"), "x.jpg", "h", ".jpg", "2024-01-01 10:00:00", station)
+        edits = [self._edit(None, mid, "comment", "first"), self._edit(None, mid, "comment", "second")]
+        assert save_edits(db, edits, individual_of=lambda r: None, media_only=True) == []
+        assert db.select("media", "comment") == [("second",)]
+
+    def test_one_commit_per_table(self, tmp_db):
+        """Many edits are written as one batch, not an edit_row each"""
+        from unittest.mock import patch
+        from matchypatchy.database.media import save_edits
+        db, _ = tmp_db
+        station = db.add_station("S", None, None, 1)
+        upload = db.add_upload("/a")
+        mids = [db.add_media(upload, f"{i}.jpg", f"h{i}", ".jpg", "2024-01-01 10:00:00", station) for i in range(50)]
+        edits = [self._edit(None, m, "comment", f"c{m}") for m in mids]
+        with patch.object(db, "edit_row", wraps=db.edit_row) as edit_row:
+            assert save_edits(db, edits, individual_of=lambda r: None, media_only=True) == []
+        edit_row.assert_not_called()
+        assert db.select("media", "id, comment") == [(m, f"c{m}") for m in mids]
+
 
 class TestMatchingAndLookups:
     def _media(self, db, name, rois=1):

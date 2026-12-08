@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 import pandas as pd
 from PyQt6.QtWidgets import (QHeaderView, QPushButton, QTableView, QWidget, QVBoxLayout,
-                             QHBoxLayout, QLabel, QComboBox, QDialog)
+                             QHBoxLayout, QLabel, QComboBox, QDialog, QApplication)
 from PyQt6.QtCore import Qt, pyqtSignal
 
 from matchypatchy.database.media import (IMAGE_EXT, fetch_individual, delete_media, delete_rois, save_edits,
@@ -51,6 +51,8 @@ class DisplayMedia(UsesProject, QWidget):
         # table loads, a newer load supersedes older ones still running
         self._load_id = 0
         self._loaders = []
+        # edits the last save couldn't write, shown in the popup once the table reloads
+        self._save_failed = 0
 
         # data and edit stack
         self._data_raw = pd.DataFrame()
@@ -449,8 +451,21 @@ class DisplayMedia(UsesProject, QWidget):
             self._loaders.remove(loader)
 
     def _loader_done(self, load_id):
-        """Close the progress popup when the current load finishes"""
-        if load_id == self._load_id:
+        """
+        Close the progress popup when the current load finishes
+
+        After a save that couldn't write every edit, the popup stays open with the
+        count and closes with OK; the next progress popup is a new one.
+        """
+        if load_id != self._load_id:
+            return
+        failed, self._save_failed = self._save_failed, 0
+        if failed and self.alert_box is not None:
+            self.alert_box.update_prompt(f"{failed} change(s) could not be saved, see the log for details.")
+            self.alert_box.allow_ok()
+            self.alert_box.finished.connect(self.alert_box.deleteLater)
+            self.alert_box = None
+        else:
             self.close_alert()
 
     def handle_data_loaded(self, data=None, load_id=None):
@@ -501,20 +516,21 @@ class DisplayMedia(UsesProject, QWidget):
         if len(self.edit_stack) < 1:
             return
 
+        # the last value of each edited field, by roi or media id; one pass per column
+        # instead of a table scan per edit, which took seconds with thousands of edits
+        latest = {}
         for edit in self.edit_stack:
-            print("Processing edit:", edit)
             # skip edits for wrong dataview
-            if not edit.reference in self._data_filtered.columns:
-                continue
+            if edit.reference in self._data_filtered.columns:
+                row_id = edit.rid if self.data_type == 1 else edit.mid
+                latest.setdefault(edit.reference, {})[row_id] = edit.new_value
+        for column, values in latest.items():
+            rows = self._data_filtered["id"].isin(values.keys())
+            ids = self._data_filtered.loc[rows, "id"]
+            # None stays None in object columns and numeric ones keep their dtype, as one edit at a time did
+            dtype = object if self._data_filtered[column].dtype == object else None
+            self._data_filtered.loc[rows, column] = pd.Series([values[i] for i in ids], index=ids.index, dtype=dtype)
 
-            # get the correct id based on the data type
-            if self.data_type == 1:
-        #        print("Applying edit for RID:", edit.rid)
-                self._data_filtered.loc[self._data_filtered["id"] == edit.rid, edit.reference] = edit.new_value
-         #       print(self._data_filtered[self._data_filtered["id"] == edit.rid])
-            else:
-                self._data_filtered.loc[self._data_filtered["id"] == edit.mid, edit.reference] = edit.new_value
-            
     def filter_data(self):
         """Filter the data based on the provided filters"""
         # if no media, skip
@@ -644,16 +660,22 @@ class DisplayMedia(UsesProject, QWidget):
     # EDIT POPUP ---------------------------------------------------------------
 
     def save(self):
-        """Save changes to the database in the order they were made"""
+        """
+        Save changes to the database in the order they were made
+
+        The progress popup shows while saving and then loading the saved table;
+        it reports edits that couldn't be saved when the load is done (_loader_done).
+        """
+        self.show_alert(f"Saving {len(self.edit_stack)} change(s)...")
+        self.set_progress_max(0)
+        # paint the popup before the save holds the GUI thread
+        QApplication.processEvents()
         failed = save_edits(self.mpDB, self.edit_stack, self._individual_of, media_only=self.data_type == 0)
 
         # keep unsaved edits so they are not silently lost
         self.edit_stack = failed
         self.check_undo_button()
-        if failed:
-            dialog = AlertPopup(self, prompt=f"{len(failed)} change(s) could not be saved, see the log for details.")
-            dialog.exec()
-            del dialog
+        self._save_failed = len(failed)
         # reload so filters and undo work from the saved values
         self.refresh_table(reload=True)
 

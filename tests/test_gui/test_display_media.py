@@ -53,6 +53,7 @@ def _make_display_media():
         dm.progress = None
         dm._load_id = 0
         dm._loaders = []
+        dm._save_failed = 0
 
         # Mock widgets
         dm.filterbar = MagicMock()
@@ -415,48 +416,108 @@ class TestSave:
         dm._data_raw = _sample_roi_data()          # ids 10, 11 -> individual 100; 12 none
         dm._data_filtered = dm._data_raw.iloc[[2]]  # 10 and 11 hidden by a filter
         dm.edit_stack = list(edits)
+        dm.show_alert, dm.set_progress_max = MagicMock(), MagicMock()
+        # a failed batch falls back to edit_row, which fails the same way
+        dm.mpDB.batch_edit.return_value = edit_ok
         dm.mpDB.edit_row.return_value = edit_ok
-        with patch("matchypatchy.gui.display_media.AlertPopup") as popup:
-            DisplayMedia.save(dm)
-        return dm, popup
+        DisplayMedia.save(dm)
+        return dm
 
     def test_clearing_a_value_is_saved(self):
         """Setting a name to Unknown or viewpoint to None stores NULL instead of being refused"""
-        dm, _ = self._save([_edit(10, 1, "individual_id", None), _edit(10, 1, "viewpoint", None)])
+        dm = self._save([_edit(10, 1, "individual_id", None), _edit(10, 1, "viewpoint", None)])
         # Unknown also unreviews the roi
-        dm.mpDB.edit_row.assert_any_call("roi", 10, {"individual_id": None, "reviewed": 0}, allow_none=True)
-        dm.mpDB.edit_row.assert_any_call("roi", 10, {"viewpoint": None}, allow_none=True)
+        dm.mpDB.batch_edit.assert_called_once_with(
+            "roi", {10: {"individual_id": None, "reviewed": 0, "viewpoint": None}}, allow_none=True)
         assert dm.edit_stack == []
 
     def test_media_columns_use_media_id(self):
-        dm, _ = self._save([_edit(10, 1, "comment", "")])
-        dm.mpDB.edit_row.assert_called_once_with("media", 1, {"comment": ""}, allow_none=True)
+        dm = self._save([_edit(10, 1, "comment", "")])
+        dm.mpDB.batch_edit.assert_called_once_with("media", {1: {"comment": ""}}, allow_none=True)
 
     def test_media_view_edits_media(self):
-        dm, _ = self._save([_edit(None, 2, "external_id", "x")], data_type=0)
-        dm.mpDB.edit_row.assert_called_once_with("media", 2, {"external_id": "x"}, allow_none=True)
+        dm = self._save([_edit(None, 2, "external_id", "x")], data_type=0)
+        dm.mpDB.batch_edit.assert_called_once_with("media", {2: {"external_id": "x"}}, allow_none=True)
 
     def test_sex_for_roi_hidden_by_filter(self):
-        dm, _ = self._save([_edit(10, 1, "sex", "F")])
-        dm.mpDB.edit_row.assert_called_once_with("individual", 100, {"sex": "F"}, allow_none=True)
+        dm = self._save([_edit(10, 1, "sex", "F")])
+        dm.mpDB.batch_edit.assert_called_once_with("individual", {100: {"sex": "F"}}, allow_none=True)
 
     def test_sex_follows_name_change_in_same_save(self):
-        dm, _ = self._save([_edit(12, 2, "individual_id", 7), _edit(12, 2, "sex", "M")])
-        assert dm.mpDB.edit_row.call_args_list[-1].args == ("individual", 7, {"sex": "M"})
+        dm = self._save([_edit(12, 2, "individual_id", 7), _edit(12, 2, "sex", "M")])
+        dm.mpDB.batch_edit.assert_any_call("individual", {7: {"sex": "M"}}, allow_none=True)
 
     def test_row_without_roi_id_is_skipped(self):
-        dm, _ = self._save([_edit(pd.NA, 1, "viewpoint", 1)])
-        dm.mpDB.edit_row.assert_not_called()
+        dm = self._save([_edit(pd.NA, 1, "viewpoint", 1)])
+        dm.mpDB.batch_edit.assert_not_called()
 
-    def test_failed_edits_are_kept_and_reported(self):
+    def test_failed_edits_are_kept_for_the_popup(self):
         edit = _edit(10, 1, "viewpoint", 1)
-        dm, popup = self._save([edit], edit_ok=False)
+        dm = self._save([edit], edit_ok=False)
         assert dm.edit_stack == [edit]
-        popup.assert_called_once()
+        assert dm._save_failed == 1
+
+    def test_shows_saving_popup(self):
+        dm = self._save([_edit(10, 1, "viewpoint", 1)])
+        dm.show_alert.assert_called_once_with("Saving 1 change(s)...")
 
     def test_reloads_after_saving(self):
-        dm, _ = self._save([_edit(10, 1, "viewpoint", 1)])
+        dm = self._save([_edit(10, 1, "viewpoint", 1)])
         dm.refresh_table.assert_called_once_with(reload=True)
+
+
+class TestLoaderDone:
+    def _done(self, failed, load_id=3):
+        from matchypatchy.gui.display_media import DisplayMedia
+        dm = _make_display_media()
+        dm._load_id, dm._save_failed = 3, failed
+        box = dm.alert_box = MagicMock()
+        dm.close_alert = MagicMock()
+        DisplayMedia._loader_done(dm, load_id)
+        return dm, box
+
+    def test_closes_popup_after_a_clean_save(self):
+        dm, _ = self._done(0)
+        dm.close_alert.assert_called_once()
+
+    def test_failed_save_reported_in_the_same_popup(self):
+        dm, box = self._done(2)
+        box.update_prompt.assert_called_once_with("2 change(s) could not be saved, see the log for details.")
+        box.allow_ok.assert_called_once()
+        dm.close_alert.assert_not_called()
+        assert dm.alert_box is None and dm._save_failed == 0
+
+    def test_superseded_load_leaves_popup(self):
+        dm, box = self._done(2, load_id=2)
+        dm.close_alert.assert_not_called()
+        box.update_prompt.assert_not_called()
+
+
+class TestApplyEdits:
+    def _apply(self, edits, data_type=1):
+        from matchypatchy.gui.display_media import DisplayMedia
+        dm = _make_display_media()
+        dm.data_type = data_type
+        dm._data_raw = pd.DataFrame({"id": [10, 11, 12], "comment": ["a", None, "b"],
+                                     "viewpoint": [0.0, 1.0, None],
+                                     "individual_id": pd.Series([5, None, 7], dtype=object)})
+        dm.edit_stack = list(edits)
+        DisplayMedia.apply_edits(dm)
+        return dm._data_filtered
+
+    def test_last_edit_of_a_field_wins(self):
+        data = self._apply([_edit(10, 1, "comment", "x"), _edit(10, 1, "comment", "y")])
+        assert data["comment"].tolist() == ["y", None, "b"]
+
+    def test_none_stays_none_and_numbers_keep_dtype(self):
+        data = self._apply([_edit(10, 1, "individual_id", None), _edit(11, 1, "individual_id", 9),
+                            _edit(12, 2, "viewpoint", 1)])
+        assert data["individual_id"].tolist() == [None, 9, 7]
+        assert data["viewpoint"].dtype == float and data["viewpoint"].tolist()[2] == 1.0
+
+    def test_media_view_uses_media_id(self):
+        data = self._apply([_edit(None, 11, "comment", "m")], data_type=0)
+        assert data["comment"].tolist() == ["a", "m", "b"]
 
 
 class TestUndoButtonState:
