@@ -514,9 +514,9 @@ class QueryContainer(BaseQueryContainer):
 
     def _build_seq_indices(self):
         """Build sequence indices for fast lookups"""
-        # one pass instead of groupby().apply(list), which took a second on 28k rois; rois without a sequence are left out
         self._seq_index = {}
         for rid, seq in zip(self.data_raw.index, self.data_raw['sequence_id']):
+            # if the sequence is NaN, store the roi itself as a single-roi sequence
             if not pd.isna(seq):
                 self._seq_index.setdefault(seq, []).append(rid)
 
