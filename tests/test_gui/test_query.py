@@ -374,6 +374,40 @@ class TestCalculateNeighbors:
 # Query navigation
 # ---------------------------------------------------------------------------
 
+class TestMatchSameSide:
+    """With Any selected, the query shows the roi of the match's side when its sequence has one"""
+    @pytest.fixture(autouse=True)
+    def _setup(self, qc):
+        self.qc = qc
+        # query sequence: 10 left, 11 right; matches: 12 right, 13 left, 14 unknown
+        qc.data = pd.DataFrame({"viewpoint": [0, 1, 1, 0, None]}, index=pd.Index([10, 11, 12, 13, 14], name="id"))
+        mo = MagicMock()
+        mo.get_ranked_query_rids.return_value = [10, 11]
+        mo.get_ranked_matches.return_value = [(12, 0.1), (13, 0.2), (14, 0.3)]
+        qc.ranked_sequences, qc.n_queries = [mo], 1
+
+    def test_first_match_right_shows_right_query(self):
+        self.qc.set_query(0)
+        assert self.qc.current_match_rid == 12
+        assert self.qc.current_query_rid == 11
+        assert self.qc.current_query_sn == 1
+
+    def test_next_match_left_moves_query_back(self):
+        self.qc.set_query(0)
+        self.qc.set_match(1)
+        assert self.qc.current_query_rid == 10
+
+    def test_unknown_match_side_keeps_query(self):
+        self.qc.set_query(0)
+        self.qc.set_match(2)
+        assert self.qc.current_query_rid == 11
+
+    def test_query_without_that_side_keeps_query(self):
+        self.qc.data.loc[11, "viewpoint"] = 0
+        self.qc.set_query(0)
+        assert self.qc.current_query_rid == 10
+
+
 class TestQueryNavigation:
     @pytest.fixture(autouse=True)
     def _setup(self, qc):
