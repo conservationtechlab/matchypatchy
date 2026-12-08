@@ -1216,17 +1216,14 @@ class MatchyPatchyDB():
         # chroma omits missing ids and does not preserve request order, so key by returned id
         embeddings = dict(zip(queries['ids'], queries['embeddings']))
 
-        results = {}
-        for roi_id in query_ids:
-            embedding = embeddings.get(str(roi_id))
-            if embedding is None:
-                continue
-            knn = self.collection.query(query_embeddings=[embedding], n_results=k + 1)
-            results[roi_id] = (
-                [int(x) for x in knn['ids'][0]],
-                knn['distances'][0]
-            )
-        return results
+        found = [roi_id for roi_id in query_ids if embeddings.get(str(roi_id)) is not None]
+        if not found:
+            return {}
+        # one query for all of them, chroma answers each embedding in order
+        knn = self.collection.query(query_embeddings=[embeddings[str(roi_id)] for roi_id in found],
+                                    n_results=k + 1)
+        return {roi_id: ([int(x) for x in ids], distances)
+                for roi_id, ids, distances in zip(found, knn['ids'], knn['distances'])}
 
     def calculate_similarity(self, query_id, match_id):
         results1 = self.collection.get(ids=[str(query_id)], include=["embeddings"])
