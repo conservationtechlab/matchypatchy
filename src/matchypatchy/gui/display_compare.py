@@ -317,10 +317,9 @@ class DisplayCompare(UsesProject, QWidget):
         """
         Progress Popup for Match Thread
 
-        Placed over the window before it is first shown: initialize shows it while the
-        compare page is still being laid out, so Qt put it in the corner and centred it
-        after mapping, and showing it again moved it, which the window manager drew as
-        the popup dropping by its title bar.
+        Shown only while hidden: initialize calls this again while the popup is up, and
+        showing a visible popup again made the window manager redraw it dropping by its
+        title bar. Qt places it over its parent on its own, so it isn't moved here.
         """
         if not hasattr(self, 'alert_box') or self.alert_box is None:
             self.alert_box = AlertPopup(self, prompt, progressbar=True, cancel_only=False)
