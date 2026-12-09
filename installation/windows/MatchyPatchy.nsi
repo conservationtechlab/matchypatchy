@@ -13,15 +13,18 @@
 ;   launcher.vbs
 ;   matchypatchy.ico
 
-; Must come before any File instruction. Solid LZMA gives the best compression
-; for the large Python environment and keeps the installer under the 2 GB limit.
-; SetCompressor /SOLID lzma
-
 !ifndef VARIANT
   !define VARIANT "cpu"
 !endif
+
+; GPU only: the default zlib puts the CUDA libraries over NSIS's 2 GB limit.
+; Not /SOLID, which holds the uncompressed data (well over 2 GB) in one block.
+; Must come before any File instruction.
+!if "${VARIANT}" == "gpu"
+  SetCompressor lzma
+!endif
 !ifndef APP_VERSION
-  !define APP_VERSION "0.3.1"
+  !define APP_VERSION "0.3.2"
 !endif
 
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MatchyPatchy"

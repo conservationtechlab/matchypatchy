@@ -1,4 +1,4 @@
-*Version: 0.3.1*
+*Version: 0.3.2*
 
 [User Manual](https://conservationtechlab.github.io/matchypatchy/)
 
