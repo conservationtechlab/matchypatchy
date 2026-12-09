@@ -83,8 +83,9 @@ cp -r "$SCRIPT_DIR/icons" "$STAGE_TAR/icons"
 echo "$VERSION" > "$STAGE_TAR/VERSION"
 chmod -R a+rX,go-w "$STAGE_TAR"
 
-tar -C "$WORK" -czf "$OUT/$TAR_NAME.tar.gz" "$TAR_NAME"
-echo -e "${GREEN}✓ $OUT/$TAR_NAME.tar.gz${NC}"
+# xz, like the .deb: gzip puts the GPU tarball over the 2 GiB release-asset limit
+XZ_OPT="-T0" tar -C "$WORK" -cJf "$OUT/$TAR_NAME.tar.xz" "$TAR_NAME"
+echo -e "${GREEN}✓ $OUT/$TAR_NAME.tar.xz${NC}"
 
 # ---------------------------------------------------------------
 # 4. .deb (system-wide, runs straight from /opt/matchypatchy)
